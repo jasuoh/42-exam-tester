@@ -54,6 +54,9 @@ below as a GitHub Release. Entries before 0.2.0 are grouped by date.
     time limit;
   - `from __future__ import annotations` is no longer a forbidden
     import, so Rank 04/05 can be passed on Python 3.8.
+- **`e` with a broken `$EDITOR`:** an editor that isn't installed, or a
+  `$EDITOR` with an unclosed quote, now shows a warning with the
+  solution's path instead of crashing the app (and a running exam).
 - **Saved data:** settings, a saved exam and a synced attempt history
   are written to a temp file first and then swapped in, so a run killed
   mid-write can no longer leave a cut-off file that the next start reads

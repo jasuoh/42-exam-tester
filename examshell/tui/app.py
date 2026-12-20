@@ -718,23 +718,33 @@ class SplitScreen(AppScreen[None]):
         path = shell_common.solution_path(self.app.sh, self.ex_name, cfg)
         if not os.path.exists(path):
             self.app.sh.write_stub(self.ex_name, cfg)
-        command = editor_command(path)
-        if command is None:
+        # A $EDITOR that isn't installed or doesn't parse is a typo in the
+        # student's shell setup — say so, don't take the app (and a running
+        # exam) down with it.
+        try:
+            command = editor_command(path)
+            if command is None:
+                self.notify(
+                    "No editor found (no `code`, no $EDITOR) — open %s"
+                    % path,
+                    severity="warning",
+                )
+            elif command[0] == "code":
+                subprocess.Popen(
+                    command,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                self.notify("Opened %s in VS Code" % path)
+            else:
+                with self.app.suspend():
+                    subprocess.call(command)
+        except (ValueError, OSError) as exc:
             self.notify(
-                "No editor found (no `code`, no $EDITOR) — open %s" % path,
+                "Couldn't start your editor (%s) — open %s" % (exc, path),
                 severity="warning",
             )
-        elif command[0] == "code":
-            subprocess.Popen(
-                command,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            self.notify("Opened %s in VS Code" % path)
-        else:
-            with self.app.suspend():
-                subprocess.call(command)
 
 
 class PracticeScreen(SplitScreen):

@@ -6,6 +6,7 @@ Textual's test pilot. Skipped where Textual isn't installed (it's optional)."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import sys
 import tempfile
@@ -412,6 +413,37 @@ class TuiAppTests(_Isolated, unittest.IsolatedAsyncioTestCase):
                 await pilot.pause()
         self.assertTrue(os.path.isfile(path))  # a stub first
         self.assertEqual(popen.call_args[0][0], ["code", path])
+
+    async def _press_e_with_editor(self, editor: str) -> None:
+        """Press `e` with no `code` and $EDITOR = `editor`, which can't be
+        started: the app must stay up and say why."""
+        app = tui_app.ExamShellApp(
+            py_shell, _cfg(self.rendu), start=("practice", "py_inter")
+        )
+        with mock.patch("shutil.which", return_value=None), mock.patch.dict(
+            os.environ, {"VISUAL": "", "EDITOR": editor}
+        ), mock.patch.object(
+            app, "suspend", return_value=contextlib.nullcontext()
+        ):
+            async with app.run_test(size=(100, 36)) as pilot:
+                await pilot.pause()
+                await pilot.press("e")
+                await pilot.pause()
+                self.assertIsInstance(app.screen, tui_app.PracticeScreen)
+                self.assertTrue(
+                    any(
+                        "editor" in str(n.message)
+                        for n in app._notifications
+                    )
+                )
+
+    async def test_e_survives_an_editor_that_is_not_installed(self) -> None:
+        # $EDITOR set to something missing used to raise FileNotFoundError
+        # out of the action — the whole app (and the exam) went down.
+        await self._press_e_with_editor("examshell-no-such-editor")
+
+    async def test_e_survives_an_editor_with_bad_quoting(self) -> None:
+        await self._press_e_with_editor("vim '")  # shlex: no closing quote
 
     def test_editor_falls_back_to_editor_env(self) -> None:
         with mock.patch("shutil.which", return_value=None):
