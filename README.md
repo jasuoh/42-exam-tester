@@ -38,8 +38,8 @@ The first `make` installs everything else with
 isn't there yet — no sudo), then opens the app and asks which exam you're
 practising for. From then on `make` starts it, on the exam you picked last.
 
-Keep the terminal next to your editor: you write in `rendu/` (Python) or
-`c_rendu/` (C), the app grades.
+Keep the terminal next to your editor: you write in `rendu/<exercise>/` (Python) or
+`c_rendu/<exercise>/` (C), like the real exam, the app grades.
 
 | | |
 |---|---|

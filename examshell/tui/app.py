@@ -60,6 +60,7 @@ from textual.widgets.option_list import Option
 from textual.worker import WorkerFailed
 
 from .. import (
+    layout,
     session_store,
     settings,
     shell_common,
@@ -954,6 +955,12 @@ class ExamScreen(SplitScreen):
 
     def begin(self) -> None:
         self.load_level()
+        # once per exam start (a resumed exam too), like the real exam's
+        # reminders — not on every grade
+        path = shell_common.solution_path(
+            self.app.sh, self.run.ensure_exercise(), self.run.cfg
+        )
+        self.notify("\n".join(layout.checklist(path)), timeout=12)
         self.set_interval(1.0, self.tick)
 
     def load_level(self) -> None:

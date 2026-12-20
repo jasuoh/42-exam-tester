@@ -841,10 +841,18 @@ def exam_mode(sh: Tester, cfg: TesterConfig) -> None:
         ui.note("blind grading — you'll see THAT a test failed, not which")
 
     commands = exam_commands(sh, cfg)
+    first_screen = True
     while not run.finished:
         run.ensure_exercise()
         sh.show_subject(run.current_ex, cfg, session)
         ui.commands(commands)
+        if first_screen:  # once per exam start, under the first subject
+            first_screen = False
+            print()
+            for line in layout.checklist(
+                solution_path(sh, run.ensure_exercise(), cfg)
+            ):
+                ui.note(line)
 
         while True:
             try:

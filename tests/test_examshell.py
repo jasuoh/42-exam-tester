@@ -11,6 +11,7 @@ import inspect
 import io
 import os
 import random
+import re
 import tempfile
 import time
 import unittest
@@ -492,6 +493,51 @@ class NewCommandResetsLevelTimingTests(unittest.TestCase):
             examshell.exam_mode(cfg)
 
         self.assertEqual(captured["session"].history[0][2], 1)
+
+
+class ExamStartChecklistTests(unittest.TestCase):
+    """The folder / push / save reminder shows once at exam start — and
+    never on a passing grade."""
+
+    def _run_exam(self, rendu: str, asks: List[str]) -> str:
+        cfg = _cfg(rendu, fuzz=0, seed=None)
+        out = io.StringIO()
+        with mock.patch.object(
+            examshell, "grade_exercise", return_value=True
+        ), mock.patch.object(
+            examshell, "exam_summary"
+        ), mock.patch.object(
+            session_store, "load", return_value=None
+        ), mock.patch.object(session_store, "save"), mock.patch.object(
+            session_store, "clear"
+        ), mock.patch.object(
+            ui, "ask", side_effect=asks
+        ), mock.patch.object(
+            ui, "pause", side_effect=ui.Abort()
+        ), mock.patch.object(ui, "clear"), mock.patch.object(
+            ui, "banner"
+        ), mock.patch.object(ui, "status_bar"), mock.patch.object(
+            ui, "subject"
+        ), mock.patch.object(ui, "commands"), mock.patch.object(
+            ui, "level_cleared"
+        ), contextlib.redirect_stdout(out):
+            examshell.exam_mode(cfg)
+        return out.getvalue()
+
+    def test_exam_start_shows_checklist(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = self._run_exam(tmp, ["  ", "status", "subject", "quit"])
+        self.assertEqual(out.count("push the whole folder"), 1)
+        self.assertIn("Before you grade, like in the real exam:", out)
+        match = re.search(re.escape(tmp) + r"/(\w+)/(\w+)\.py", out)
+        assert match is not None
+        self.assertEqual(match.group(1), match.group(2))
+
+    def test_checklist_not_shown_on_passing_grade(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = self._run_exam(tmp, ["  ", "grademe", "quit"])
+        # once at the start, not again after the grade passed
+        self.assertEqual(out.count("push the whole folder"), 1)
 
 
 class ExamModeAbortAtLevelPauseTests(unittest.TestCase):

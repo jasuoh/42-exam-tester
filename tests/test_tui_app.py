@@ -184,6 +184,19 @@ class TuiAppTests(_Isolated, unittest.IsolatedAsyncioTestCase):
             (saved["login"], saved["current_ex"]), ("alice", first)
         )
 
+    async def test_tui_exam_start_shows_checklist(self) -> None:
+        app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu), start="exam")
+        async with app.run_test(size=(120, 36)) as pilot:
+            await pilot.pause()
+            await pilot.press(*"alice", "enter")
+            await pilot.pause()
+            text = " ".join(str(n.message) for n in app._notifications)
+            self.assertIn("push the whole folder", text)
+            exam = app.screen
+            assert isinstance(exam, tui_app.ExamScreen)
+            ex = exam.run.ensure_exercise()
+            self.assertIn(os.path.join(self.rendu, ex, ex + ".py"), text)
+
     async def test_leaving_without_esc_saves_the_exam(self) -> None:
         app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu), start="exam")
         async with app.run_test(size=(120, 36)) as pilot:

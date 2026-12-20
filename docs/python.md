@@ -25,7 +25,8 @@ half-finished Rank 04 run can never be resumed into a Rank 03 one, and a
 Rank 03 best time is never beaten by a shorter Rank 05 one. The training
 pool is shared by all three — it is never part of any exam draw anyway.
 
-Your solutions go into `rendu/<exercise>.py`; `e` in the app opens the
+Your solutions go into `rendu/<exercise>/<exercise>.py` — one
+folder per exercise, like the real exam; `e` in the app opens the
 file in your editor (a stub with the right signature first), `g` grades it.
 
 
@@ -36,8 +37,8 @@ file in your editor (a stub with the right signature first), `g` grades it.
 2. One **random exercise per level**, drawn from that level's pool (two or
    three per level on Rank 03 — see below), dealt like a shuffled deck
    across exams so the same ones don't keep coming back.
-3. Write your solution in `rendu/<exercise_name>.py` and define the required
-   function. `rendu/` is created for you.
+3. Write your solution in `rendu/<exercise_name>/<exercise_name>.py` and
+   define the required function. The folder is created for you.
 4. `grademe` (`g` in the app). **You only advance at 100 %** — a failed
    level keeps its exercise.
 
@@ -77,7 +78,7 @@ training pool) and **Progress** — see [features.md](features.md).
 Outside the exam, every generated stub also embeds a small
 **self-check block**: a handful of the exercise's own curated cases with
 their expected output, computed from the reference solution, so
-`python3 rendu/<exercise>.py` gives instant `ok` / `FAIL` feedback while
+`python3 rendu/<exercise>/<exercise>.py` gives instant `ok` / `FAIL` feedback while
 you're still writing the function — no need to go through the full sandboxed
 `grademe` for a quick sanity check. It's inert during real grading (the
 block only runs when the file is executed directly, never when it's
@@ -256,7 +257,7 @@ python3 -m examshell                        # the plain menu (--tui: the app)
 python3 -m examshell --rank 04 --exam       # straight into the Rank 04 exam
 python3 -m examshell --practice py_inter    # practise one exercise
 python3 -m examshell --train easy           # the training pool, by difficulty
-python3 -m examshell --stub py_inter        # write rendu/py_inter.py (never overwrites)
+python3 -m examshell --stub py_inter        # write rendu/py_inter/py_inter.py (never overwrites)
 python3 -m examshell --grade inter          # grade once (unique suffixes work; exit 0 = OK)
 python3 -m examshell --grade-all            # grade every exam solution in rendu/
 python3 -m examshell --list                 # the pool (--list-training, --list-ranks)
