@@ -165,6 +165,8 @@ uv:
 		else \
 			printf "$(RED)✖$(OFF) needs curl or wget to fetch uv — or install it: https://docs.astral.sh/uv/\n"; exit 1; \
 		fi; \
+		[ -x "$(UV_HOME)/uv" ] || { \
+			printf "$(RED)✖$(OFF) couldn't download uv — check your connection, or install it: https://docs.astral.sh/uv/\n"; exit 1; }; \
 	fi
 
 # ── cleaning ──────────────────────────────────────────────────

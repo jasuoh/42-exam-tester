@@ -57,6 +57,8 @@ below as a GitHub Release. Entries before 0.2.0 are grouped by date.
 - **`e` with a broken `$EDITOR`:** an editor that isn't installed, or a
   `$EDITOR` with an unclosed quote, now shows a warning with the
   solution's path instead of crashing the app (and a running exam).
+- **`make install` offline:** when uv can't be downloaded, it now says
+  so instead of failing later with "uv: not found".
 - **Saved data:** settings, a saved exam and a synced attempt history
   are written to a temp file first and then swapped in, so a run killed
   mid-write can no longer leave a cut-off file that the next start reads
