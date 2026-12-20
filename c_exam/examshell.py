@@ -29,7 +29,7 @@ import shutil
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
-from examshell import settings, shell_common, ui
+from examshell import layout, settings, shell_common, ui
 from examshell._types import Exercise
 
 # Used by the shared flow (examshell/shell_common.py), not here — kept
@@ -378,16 +378,16 @@ def _definition_header(prototype: str) -> str:
 
 
 def write_stub(ex_name: str, cfg: Config) -> Tuple[bool, str, str]:
-    """Create c_rendu/<ex>.c (and list.h, if the exercise needs one). Never
+    """Create c_rendu/<ex>/<ex>.c (and list.h beside it if needed). Never
     overwrites an existing file. Returns (ok, kind, message) — kind names
     the ui function to report it with; nothing is printed here."""
     ex = ALL_EXERCISES[ex_name]
-    path = os.path.join(cfg.rendu, ex_name + ".c")
+    path = layout.exercise_path(cfg.rendu, ex_name, ".c")
     if os.path.exists(path):
         return False, "warn", "%s already exists — not touching it" % path
     bare = getattr(cfg, "bare_stub", False)
     try:
-        os.makedirs(cfg.rendu, exist_ok=True)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         if ex.get("kind") == "program" and bare:
             content = BARE_PROGRAM_STUB_TEMPLATE.format(
                 name=ex_name, main=_bare_main(ex)
@@ -429,7 +429,7 @@ def write_stub(ex_name: str, cfg: Config) -> Tuple[bool, str, str]:
             fh.write(content)
         header = grader.header_filename(ex)
         if header:
-            header_path = os.path.join(cfg.rendu, header)
+            header_path = os.path.join(os.path.dirname(path), header)
             if not os.path.exists(header_path):
                 with open(header_path, "w", encoding="utf-8") as fh:
                     fh.write(grader.header_content(header))

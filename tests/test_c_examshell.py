@@ -31,6 +31,7 @@ from c_exam import examshell
 from c_exam.bank import EXERCISES, N_LEVELS
 from c_exam.training_bank import DIFFICULTIES, TRAINING_EXERCISES
 from examshell import stats
+from tests import write_solution
 
 HAVE_CC = shutil.which("cc") is not None
 skip_without_cc = unittest.skipUnless(HAVE_CC, "no C compiler on PATH")
@@ -217,7 +218,7 @@ class MakeStubTests(unittest.TestCase):
             cfg = _cfg(tmp)
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertTrue(examshell.make_stub("ft_atoi", cfg))
-            with open(tmp + "/ft_atoi.c", encoding="utf-8") as fh:
+            with open(tmp + "/ft_atoi/ft_atoi.c", encoding="utf-8") as fh:
                 content = fh.read()
             self.assertIn("int ft_atoi(const char *str)", content)
 
@@ -226,7 +227,7 @@ class MakeStubTests(unittest.TestCase):
             cfg = _cfg(tmp)
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertTrue(examshell.make_stub("ft_atoi", cfg))
-            with open(tmp + "/ft_atoi.c", encoding="utf-8") as fh:
+            with open(tmp + "/ft_atoi/ft_atoi.c", encoding="utf-8") as fh:
                 content = fh.read()
             self.assertIn("#ifdef SELF_TEST", content)
             self.assertIn("#endif", content)
@@ -239,9 +240,7 @@ class MakeStubTests(unittest.TestCase):
     def test_never_overwrites_an_existing_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cfg = _cfg(tmp)
-            path = tmp + "/ft_atoi.c"
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write("/* my own work */\n")
+            path = write_solution(tmp, "ft_atoi", "/* my own work */\n", ".c")
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertFalse(examshell.make_stub("ft_atoi", cfg))
             with open(path, encoding="utf-8") as fh:
@@ -254,7 +253,7 @@ class MakeStubTests(unittest.TestCase):
             cfg = _cfg(tmp)
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertTrue(examshell.make_stub("rotone", cfg))
-            with open(tmp + "/rotone.c", encoding="utf-8") as fh:
+            with open(tmp + "/rotone/rotone.c", encoding="utf-8") as fh:
                 content = fh.read()
             self.assertIn("int main(int argc, char **argv)", content)
             self.assertNotIn("SELF_TEST", content)
@@ -264,7 +263,7 @@ class MakeStubTests(unittest.TestCase):
             cfg = _cfg(tmp)
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertTrue(examshell.make_stub("array_sum", cfg))
-            with open(tmp + "/array_sum.c", encoding="utf-8") as fh:
+            with open(tmp + "/array_sum/array_sum.c", encoding="utf-8") as fh:
                 content = fh.read()
             self.assertIn(
                 "int array_sum(int *arr, unsigned int size)", content
@@ -278,18 +277,22 @@ class MakeStubTests(unittest.TestCase):
                 self.assertTrue(examshell.make_stub("ft_atoi_base", cfg))
                 self.assertTrue(examshell.make_stub("rotone", cfg))
                 self.assertTrue(examshell.make_stub("ft_list_size", cfg))
-            with open(tmp + "/ft_atoi_base.c", encoding="utf-8") as fh:
+            with open(
+                tmp + "/ft_atoi_base/ft_atoi_base.c", encoding="utf-8"
+            ) as fh:
                 content = fh.read()
             self.assertIn(
                 "int ft_atoi_base(const char *str, int str_base)", content
             )
             for helper in ("main", "SELF_TEST", "printf", "#include"):
                 self.assertNotIn(helper, content)
-            with open(tmp + "/rotone.c", encoding="utf-8") as fh:
+            with open(tmp + "/rotone/rotone.c", encoding="utf-8") as fh:
                 content = fh.read()
             self.assertIn("int main(int argc, char **argv)", content)
             self.assertNotIn("/tmp/t", content)
-            with open(tmp + "/ft_list_size.c", encoding="utf-8") as fh:
+            with open(
+                tmp + "/ft_list_size/ft_list_size.c", encoding="utf-8"
+            ) as fh:
                 self.assertIn('#include "list.h"', fh.read())
 
     def test_relaxed_exam_keeps_the_full_stub(self) -> None:
@@ -299,7 +302,9 @@ class MakeStubTests(unittest.TestCase):
             cfg = shell_common.exam_config(examshell._SH, base)
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertTrue(examshell.make_stub("ft_atoi_base", cfg))
-            with open(tmp + "/ft_atoi_base.c", encoding="utf-8") as fh:
+            with open(
+                tmp + "/ft_atoi_base/ft_atoi_base.c", encoding="utf-8"
+            ) as fh:
                 self.assertIn("SELF_TEST", fh.read())
 
     def test_list_needing_exercise_also_writes_list_h(self) -> None:
@@ -307,11 +312,34 @@ class MakeStubTests(unittest.TestCase):
             cfg = _cfg(tmp)
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertTrue(examshell.make_stub("ft_list_size", cfg))
-            with open(tmp + "/ft_list_size.c", encoding="utf-8") as fh:
+            with open(
+                tmp + "/ft_list_size/ft_list_size.c", encoding="utf-8"
+            ) as fh:
                 content = fh.read()
             self.assertIn('#include "list.h"', content)
-            with open(tmp + "/list.h", encoding="utf-8") as fh:
+            with open(tmp + "/ft_list_size/list.h", encoding="utf-8") as fh:
                 self.assertIn("t_list", fh.read())
+
+
+class StubFolderTests(unittest.TestCase):
+    def test_stub_goes_in_the_exercise_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertTrue(examshell.make_stub("sort_list", _cfg(tmp)))
+            self.assertTrue(os.path.isfile(tmp + "/sort_list/sort_list.c"))
+            self.assertTrue(os.path.isfile(tmp + "/sort_list/list.h"))
+            self.assertFalse(os.path.exists(tmp + "/sort_list.c"))
+            self.assertFalse(os.path.exists(tmp + "/list.h"))
+
+    def test_existing_header_is_not_overwritten(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(tmp + "/sort_list")
+            with open(tmp + "/sort_list/list.h", "w") as fh:
+                fh.write("/* mine */\n")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertTrue(examshell.make_stub("sort_list", _cfg(tmp)))
+            with open(tmp + "/sort_list/list.h") as fh:
+                self.assertEqual(fh.read(), "/* mine */\n")
 
 
 class GradeAllValgrindWarningTests(unittest.TestCase):
@@ -360,10 +388,7 @@ class GradeExerciseHintTests(unittest.TestCase):
     def _rendu_with_wrong_solution(self) -> str:
         rendu = tempfile.TemporaryDirectory()
         self.addCleanup(rendu.cleanup)
-        with open(
-            os.path.join(rendu.name, "ft_strlen.c"), "w", encoding="utf-8"
-        ) as fh:
-            fh.write(self.WRONG_SOLUTION)
+        write_solution(rendu.name, "ft_strlen", self.WRONG_SOLUTION, ".c")
         return rendu.name
 
     def test_no_hint_before_the_threshold(self) -> None:
@@ -414,14 +439,14 @@ class GradeExerciseHintTests(unittest.TestCase):
     def test_curated_bank_hint_is_preferred_over_the_generic_one(self) -> None:
         rendu = tempfile.TemporaryDirectory()
         self.addCleanup(rendu.cleanup)
-        with open(
-            os.path.join(rendu.name, "ft_split.c"), "w", encoding="utf-8"
-        ) as fh:
-            fh.write(
-                "#include <stdlib.h>\n"
-                "char **ft_split(char *str)\n{\n    (void)str;\n"
-                "    return calloc(1, sizeof(char *));\n}\n"
-            )
+        write_solution(
+            rendu.name,
+            "ft_split",
+            "#include <stdlib.h>\n"
+            "char **ft_split(char *str)\n{\n    (void)str;\n"
+            "    return calloc(1, sizeof(char *));\n}\n",
+            ".c",
+        )
         cfg = _cfg(rendu.name, fuzz=0, seed=0)
         rng = random.Random(0)
         with mock.patch.object(
