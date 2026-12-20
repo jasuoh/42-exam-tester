@@ -252,26 +252,43 @@ def solution_path(sh: Tester, ex_name: str, cfg: TesterConfig) -> str:
 def migrate_layout(sh: Tester, cfg: TesterConfig) -> Optional[str]:
     """Move old flat solutions into their exercise folders (once; see
     layout.migrate). Returns a one-line notice, or None if nothing moved
-    and nothing is in the way."""
+    and nothing is in the way. Never raises: a folder we can't write to
+    just keeps its flat files."""
     from . import sync
 
+    ext = sh.SOURCE_EXT
+    names: Dict[str, Any] = dict(sh.ALL_EXERCISES)
     headers: Dict[str, str] = {}
-    if sh.SOURCE_EXT == ".c":
+    if ext == ".c":
         from c_exam import grader as c_grader
 
-        for name, ex in sh.ALL_EXERCISES.items():
+        for name, ex in names.items():
             header = c_grader.header_filename(ex)
             if header:
                 headers[name] = header
-    ext = sh.SOURCE_EXT
-    result = layout.migrate(cfg.rendu, sh.ALL_EXERCISES, ext, headers)
-    if result.moved:
-        sync.rename_seen(
-            cfg.rendu,
-            {f: "%s/%s" % (f[: -len(ext)], f) for f in result.moved},
-        )
+    else:
+        # ranks 03/04/05 share one rendu/: every rank's files move
+        from . import ranks
+
+        for rank_id in ranks.CHOICES:
+            names.update(ranks.get(rank_id).all_exercises())
+    problem = ""
+    try:
+        result = layout.migrate(cfg.rendu, names, ext, headers)
+    except OSError as err:
+        return "couldn't move solutions into folders: %s" % err
+    try:
+        if result.moved:
+            sync.rename_seen(
+                cfg.rendu,
+                {f: "%s/%s" % (f[: -len(ext)], f) for f in result.moved},
+            )
+        if result.headers or result.dropped:
+            sync.track_headers(cfg.rendu, result.headers, result.dropped)
+    except OSError as err:
+        problem = " — couldn't update the sync state: %s" % err
     if not result.moved and not result.conflicts:
-        return None
+        return problem.lstrip(" —") or None
     notice = "moved %d solutions into their exercise folders" % len(
         result.moved
     )
@@ -280,7 +297,7 @@ def migrate_layout(sh: Tester, cfg: TesterConfig) -> Optional[str]:
             " — %d left in place: a file already exists in the folder"
             % (len(result.conflicts))
         )
-    return notice
+    return notice + problem
 
 
 def record(

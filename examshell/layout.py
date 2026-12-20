@@ -47,6 +47,10 @@ class Migration(NamedTuple):
 
     moved: List[str]
     conflicts: List[str]
+    # header placements (flat header, "<ex>/<header>") and the flat
+    # headers that were removed afterwards — for the sync state
+    headers: List[Tuple[str, str]] = []
+    dropped: List[str] = []
 
 
 def migrate(
@@ -80,8 +84,10 @@ def migrate(
             continue
         moved.append(name + ext)
         migrated.append(name)
-    _move_headers(rendu, names, ext, headers, migrated)
-    return Migration(sorted(moved), sorted(conflicts))
+    placed: List[Tuple[str, str]] = []
+    dropped: List[str] = []
+    _move_headers(rendu, names, ext, headers, migrated, placed, dropped)
+    return Migration(sorted(moved), sorted(conflicts), placed, dropped)
 
 
 def _move_headers(
@@ -90,6 +96,8 @@ def _move_headers(
     ext: str,
     headers: Mapping[str, str],
     migrated: List[str],
+    placed: List[Tuple[str, str]],
+    dropped: List[str],
 ) -> None:
     wanted = {headers[n] for n in migrated if n in headers}
     for header in sorted(wanted):
@@ -108,6 +116,7 @@ def _move_headers(
                 continue
             try:
                 shutil.copy2(flat, target)
+                placed.append((header, "%s/%s" % (name, header)))
             except OSError:
                 all_placed = False
         still_flat = any(
@@ -118,5 +127,6 @@ def _move_headers(
         if all_placed and not still_flat:
             try:
                 os.remove(flat)
+                dropped.append(header)
             except OSError:
                 pass

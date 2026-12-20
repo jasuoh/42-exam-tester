@@ -448,6 +448,26 @@ def rename_seen(folder: str, renames: Mapping[str, str]) -> None:
     )
 
 
+def track_headers(
+    folder: str, placed: Sequence[Tuple[str, str]], dropped: Sequence[str]
+) -> None:
+    """A header copied into exercise folders: record the new names the
+    way the flat one was (seen / removed), and forget the flat name only
+    if that file is gone."""
+    if not os.path.isfile(os.path.join(folder, SOLUTION_STATE)):
+        return
+    seen, removed = _solution_state(folder)
+    for flat, new in placed:
+        if flat in seen:
+            seen.add(new)
+        if flat in removed:
+            removed[new] = removed[flat]
+    for flat in dropped:
+        seen.discard(flat)
+        removed.pop(flat, None)
+    _save_solution_state(folder, seen, removed)
+
+
 def mark_removed(folder: str, names: Sequence[str]) -> None:
     """Remember an archive even before this folder's first sync.
 

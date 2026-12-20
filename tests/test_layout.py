@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 from typing import Dict
 
 from c_exam import examshell as c_shell
@@ -211,6 +212,58 @@ class MigrateLayoutTests(unittest.TestCase):
         self.assertIn("moved 1", notice)
         self.assertIn("1 left in place", notice)
         self.assertEqual(_read(self.root, "sort_list/list.h"), "h")
+
+    def test_c_header_in_sync_state_follows_the_move(self) -> None:
+        _put(self.root, "sort_list.c")
+        _put(self.root, "list.h", "h")
+        _put(
+            self.root,
+            sync.SOLUTION_STATE,
+            '{"seen": ["sort_list.c", "list.h"], "removed": {}}',
+        )
+        shell_common.migrate_layout(
+            c_shell,
+            _Cfg(self.root),  # type: ignore[arg-type]
+        )
+        seen = json.loads(_read(self.root, sync.SOLUTION_STATE))["seen"]
+        self.assertTrue(seen)
+        for name in seen:
+            self.assertTrue(
+                os.path.isfile(os.path.join(self.root, name)), name
+            )
+
+    def test_other_rank_flat_file_moves(self) -> None:
+        from examshell import ranks
+
+        r4 = list(ranks.get("04").exercises)
+        r3 = set(ranks.get("03").all_exercises())
+        name = next(n for n in r4 if n not in r3)
+        _put(self.root, name + ".py")
+        py_shell.use_rank("03")
+        self.addCleanup(py_shell.use_rank, None)
+        notice = shell_common.migrate_layout(
+            py_shell,
+            _Cfg(self.root),  # type: ignore[arg-type]
+        )
+        self.assertEqual(
+            notice, "moved 1 solutions into their exercise folders"
+        )
+        self.assertTrue(
+            os.path.isfile(os.path.join(self.root, name, name + ".py"))
+        )
+
+    def test_state_save_failure_returns_notice(self) -> None:
+        _put(self.root, "py_inter.py")
+        _put(self.root, sync.SOLUTION_STATE, '{"seen": ["py_inter.py"]}')
+        with mock.patch.object(
+            sync, "rename_seen", side_effect=OSError("disk full")
+        ):
+            notice = shell_common.migrate_layout(
+                py_shell,
+                _Cfg(self.root),  # type: ignore[arg-type]
+            )
+        assert notice is not None
+        self.assertIn("couldn't update the sync state", notice)
 
 
 if __name__ == "__main__":
