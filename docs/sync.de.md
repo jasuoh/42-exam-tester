@@ -105,14 +105,17 @@ selbst zusammen und pusht dann.
 Lösungen wandern **ein Ordner pro Übung**, so wie du sie ablegst:
 `rendu/py_inter/py_inter.py`, `c_rendu/sort_list/sort_list.c` und die
 `list.h` daneben. `rendu/archive/`, versteckte Ordner und alles, was
-tiefer als der Übungsordner liegt, bleiben auf dem Gerät. Dateien, die
-ein älteres ExamShell flach hochgeladen hat (`rendu/py_inter.py`),
-verschiebt der erste Sync im Repo in ihren Ordner.
+tiefer als der Übungsordner liegt, bleiben auf dem Gerät. Übungsdateien,
+die ein älteres ExamShell flach hochgeladen hat (`rendu/py_inter.py`),
+verschiebt der erste Sync im Repo in ihren Ordner; andere flache Dateien
+bleiben unangetastet.
 
 > **ExamShell auf jedem Gerät aktualisieren, das du syncst**
 > (`make update`). Eine ältere Version kennt nur die alten flachen
 > Dateien: Sie sieht die Übungsordner nicht und lädt weiter flache Kopien
-> hoch, die aktualisierte Geräte ignorieren.
+> hoch. Aktualisierte Geräte verschieben so eine Kopie in ihren Ordner,
+> ignorieren sie aber, sobald die Ordner-Version existiert — die
+> Sync-Zusammenfassung nennt sie dann als *old flat copy left in the repo*.
 
 Beim Start einer neuen Prüfung werden alte Lösungen lokal archiviert.
 Sync merkt sich diese Entfernung und hält auch auf anderen Geräten den

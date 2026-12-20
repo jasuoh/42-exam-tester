@@ -102,13 +102,15 @@ sides on its own, then pushes.
 Solutions travel **one folder per exercise**, just like you keep them:
 `rendu/py_inter/py_inter.py`, `c_rendu/sort_list/sort_list.c` and the
 `list.h` beside it. `rendu/archive/`, hidden folders and anything nested
-deeper than the exercise folder stay on the device. Files an older
-ExamShell pushed flat (`rendu/py_inter.py`) are moved into their folder
-in the repo on the first sync.
+deeper than the exercise folder stay on the device. Exercise files an
+older ExamShell pushed flat (`rendu/py_inter.py`) are moved into their
+folder in the repo on the first sync; other flat files stay untouched.
 
 > **Update ExamShell on every device you sync** (`make update`). An older
 > version only knows the old flat files: it doesn't see the exercise
-> folders and keeps pushing flat copies that the updated devices ignore.
+> folders and keeps pushing flat copies. Updated devices move such a
+> copy into its folder, but ignore it once the folder version exists —
+> the sync summary then names it as an *old flat copy left in the repo*.
 
 Starting a new exam archives your old solutions locally. Sync remembers
 that removal and keeps the active solution folder clear on other devices

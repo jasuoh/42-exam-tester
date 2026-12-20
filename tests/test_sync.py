@@ -17,11 +17,12 @@ import unittest
 from typing import Any, Dict, List, Optional, Tuple, cast
 from unittest import mock
 
-from examshell import session_store, sync
+from examshell import session_store, shell_common, sync
 from examshell.shell_common import Session
 
 HAVE_GIT = shutil.which("git") is not None
 PY = "py_inter/py_inter.py"  # a solution, as sync keys it
+KNOWN = shell_common.sync_exercise_files()
 
 
 class Device(object):
@@ -35,10 +36,14 @@ class Device(object):
         os.makedirs(self.data)
 
     def setup(self, url: str) -> sync.SyncResult:
-        return sync.setup(url, self.data, self.dirs, device=self.name)
+        return sync.setup(
+            url, self.data, self.dirs, device=self.name, exercise_files=KNOWN
+        )
 
     def sync(self) -> sync.SyncResult:
-        return sync.sync(self.data, self.dirs, device=self.name)
+        return sync.sync(
+            self.data, self.dirs, device=self.name, exercise_files=KNOWN
+        )
 
     def write(self, slot: str, name: str, text: str, mtime: float) -> str:
         path = os.path.join(self.dirs[slot], name)
@@ -344,26 +349,30 @@ class SyncTests(unittest.TestCase):
         self.remote_commit(
             {
                 "solutions/rendu/py_inter.py": "flat from an old device",
-                "solutions/rendu/py_union.py": "flat, folder exists",
-                "solutions/rendu/py_union/py_union.py": "folder",
+                "solutions/rendu/py_anagram.py": "flat, folder exists",
+                "solutions/rendu/py_anagram/py_anagram.py": "folder",
+                "solutions/rendu/test.py": "not an exercise",
                 "solutions/c_rendu/sort_list.c": '#include "list.h"\n',
                 "solutions/c_rendu/list.h": "struct s_list;\n",
+                "solutions/c_rendu/main.c": "int main(void){}\n",
             },
             {
                 "solutions": {
                     "rendu/py_inter.py": 1000,
-                    "rendu/py_union.py": 1000,
-                    "rendu/py_union/py_union.py": 2000,
+                    "rendu/py_anagram.py": 1000,
+                    "rendu/py_anagram/py_anagram.py": 2000,
+                    "rendu/test.py": 1000,
                     "c_rendu/sort_list.c": 1000,
                     "c_rendu/list.h": 1000,
+                    "c_rendu/main.c": 1000,
                 },
                 "removed": {},
             },
         )
-        self.b.setup(self.url)
+        result = self.b.setup(self.url)
         self.assertEqual(self.b.read("rendu", PY), "flat from an old device")
         self.assertEqual(
-            self.b.read("rendu", "py_union/py_union.py"), "folder"
+            self.b.read("rendu", "py_anagram/py_anagram.py"), "folder"
         )
         self.assertEqual(
             self.b.read("c_rendu", "sort_list/sort_list.c"),
@@ -372,12 +381,16 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(
             self.b.read("c_rendu", "sort_list/list.h"), "struct s_list;\n"
         )
-        # nothing flat comes down
+        # nothing flat comes down, and unknown files get no folder
         for slot, name in (
             ("rendu", "py_inter.py"),
-            ("rendu", "py_union.py"),
+            ("rendu", "py_anagram.py"),
+            ("rendu", "test.py"),
+            ("rendu", "test"),
             ("c_rendu", "sort_list.c"),
             ("c_rendu", "list.h"),
+            ("c_rendu", "main.c"),
+            ("c_rendu", "main"),
         ):
             self.assertFalse(
                 os.path.exists(os.path.join(self.b.dirs[slot], name)), name
@@ -386,11 +399,13 @@ class SyncTests(unittest.TestCase):
             self.repo_files(self.b),
             [
                 "c_rendu/list.h",  # left alone: never delete remote data
+                "c_rendu/main.c",  # not an exercise: left alone
                 "c_rendu/sort_list/list.h",
                 "c_rendu/sort_list/sort_list.c",
+                "rendu/py_anagram.py",  # the folder form was there already
+                "rendu/py_anagram/py_anagram.py",
                 "rendu/py_inter/py_inter.py",
-                "rendu/py_union.py",  # the folder form was there already
-                "rendu/py_union/py_union.py",
+                "rendu/test.py",  # not an exercise: left alone
             ],
         )
         with open(
@@ -399,6 +414,86 @@ class SyncTests(unittest.TestCase):
             mtimes = json.load(fh)["solutions"]
         self.assertEqual(mtimes["rendu/py_inter/py_inter.py"], 1000)
         self.assertNotIn("rendu/py_inter.py", mtimes)
+        # the flat copy beside its folder version is a reported conflict
+        self.assertEqual(result.conflicts, ["rendu/py_anagram.py"])
+        self.assertIn(
+            "1 old flat copy left in the repo: rendu/py_anagram.py — "
+            "update ExamShell on every device",
+            result.summary(),
+        )
+
+    def test_without_exercise_files_nothing_flat_is_moved(self) -> None:
+        self.a.setup(self.url)
+        self.remote_commit(
+            {"solutions/rendu/py_inter.py": "flat"},
+            {"solutions": {"rendu/py_inter.py": 1000}, "removed": {}},
+        )
+        # a caller that names no exercises: no flat file is guessed at
+        sync.setup(self.url, self.b.data, self.b.dirs, device="campus")
+        self.assertEqual(self.repo_files(self.b), ["rendu/py_inter.py"])
+        self.assertFalse(
+            os.path.exists(os.path.join(self.b.dirs["rendu"], "py_inter"))
+        )
+
+    def test_sync_exercise_files_covers_both_testers(self) -> None:
+        self.assertIn("py_inter.py", KNOWN["rendu"])
+        self.assertIn("sort_list.c", KNOWN["c_rendu"])
+        self.assertNotIn("main.c", KNOWN["c_rendu"])
+
+    def test_flat_removal_follows_into_the_folder(self) -> None:
+        # an older device archived its flat files at T = 5000
+        self.a.setup(self.url)
+        self.remote_commit(
+            {},
+            {
+                "solutions": {},
+                "removed": {
+                    "rendu/py_inter.py": 5000,
+                    "rendu/py_anagram.py": 5000,
+                },
+            },
+        )
+        older = self.b.write("rendu", PY, "old exam solution", 1000)
+        newer = self.b.write(
+            "rendu", "py_anagram/py_anagram.py", "edited after", 6000
+        )
+        result = self.b.setup(self.url)
+        self.assertFalse(os.path.exists(older))
+        self.assertEqual(result.pulled["removals"], 1)
+        self.assertEqual(len(result.backups), 1)
+        with open(result.backups[0]) as fh:
+            self.assertEqual(fh.read(), "old exam solution")
+        with open(newer) as fh:  # newer than the removal: survives
+            self.assertEqual(fh.read(), "edited after")
+        self.a.sync()
+        self.assertEqual(
+            self.a.read("rendu", "py_anagram/py_anagram.py"), "edited after"
+        )
+        self.assertFalse(
+            os.path.exists(os.path.join(self.a.dirs["rendu"], PY))
+        )
+
+    def test_symlinked_remote_folder_is_not_followed(self) -> None:
+        outside = os.path.join(os.path.dirname(self.url), "outside")
+        os.makedirs(outside)
+        self.a.setup(self.url)
+        work = os.path.join(os.path.dirname(self.url), "hand")
+        subprocess.run(
+            ["git", "clone", "-q", "-b", sync.BRANCH, self.url, work],
+            check=True,
+        )
+        os.makedirs(os.path.join(work, "solutions", "rendu"))
+        os.symlink(
+            outside, os.path.join(work, "solutions", "rendu", "py_inter")
+        )
+        git = ["git", "-C", work, "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(git + ["add", "-A"], check=True)
+        subprocess.run(git + ["commit", "-q", "-m", "link"], check=True)
+        subprocess.run(git + ["push", "-q", "origin", "HEAD"], check=True)
+        self.b.write("rendu", PY, "mine", 1000)
+        self.b.setup(self.url)
+        self.assertEqual(os.listdir(outside), [])
+        self.assertEqual(self.b.read("rendu", PY), "mine")
 
     def test_remote_traversal_is_skipped(self) -> None:
         outside = os.path.join(os.path.dirname(self.url), "outside.py")

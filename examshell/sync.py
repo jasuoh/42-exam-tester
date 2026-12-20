@@ -19,9 +19,9 @@ What travels, and how two devices' versions are combined:
                          archive/, dot-folders and deeper files stay
                          local), the newer edit wins; the older version
                          is kept in <data dir>/sync-backup/ — code is
-                         never thrown away. A file an older ExamShell
-                         pushed flat (rendu/a.py) is moved into its
-                         folder in the repo first.
+                         never thrown away. An exercise's file an older
+                         ExamShell pushed flat (rendu/a.py) is moved
+                         into its folder in the repo first.
   config.json            NOT synced — settings like the compiler are
                          per device
 
@@ -42,7 +42,17 @@ import shutil
 import socket
 import subprocess
 import time
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import (
+    Any,
+    Collection,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+)
 
 from . import layout
 from .settings import write_atomic
@@ -98,6 +108,9 @@ class SyncResult(object):
         self.backups: List[
             str
         ] = []  # local files replaced by a newer remote version
+        # "<slot>/<file>" flat copies left in the repo because their
+        # folder version exists there too
+        self.conflicts: List[str] = []
         self.committed = False
 
     def summary(self) -> str:
@@ -109,10 +122,18 @@ class SyncResult(object):
             ]
             return ", ".join(bits) or "nothing new"
 
-        return "↓ from the repo: %s  ·  ↑ to the repo: %s" % (
+        text = "↓ from the repo: %s  ·  ↑ to the repo: %s" % (
             part(self.pulled),
             part(self.pushed),
         )
+        if self.conflicts:
+            text += " · %d old flat %s left in the repo: %s — %s" % (
+                len(self.conflicts),
+                "copy" if len(self.conflicts) == 1 else "copies",
+                ", ".join(self.conflicts),
+                "update ExamShell on every device",
+            )
+        return text
 
 
 # ══════════════════════════════════════════════════════════════
@@ -161,6 +182,7 @@ def setup(
     data_dir: str,
     solution_dirs: Mapping[str, str],
     device: Optional[str] = None,
+    exercise_files: Optional[Mapping[str, Collection[str]]] = None,
 ) -> SyncResult:
     """Connect this device to `url` (clone it, or re-point an existing
     setup), then run a first sync. Returns that sync's SyncResult."""
@@ -175,16 +197,20 @@ def setup(
             )
         os.makedirs(data_dir, exist_ok=True)
         _git(data_dir, "clone", "-q", url, REPO_DIRNAME)
-    return sync(data_dir, solution_dirs, device)
+    return sync(data_dir, solution_dirs, device, exercise_files)
 
 
 def sync(
     data_dir: str,
     solution_dirs: Mapping[str, str],
     device: Optional[str] = None,
+    exercise_files: Optional[Mapping[str, Collection[str]]] = None,
 ) -> SyncResult:
     """Pull, combine, push. `solution_dirs` maps a slot name ("rendu",
-    "c_rendu") to that local directory. Returns a SyncResult."""
+    "c_rendu") to that local directory; `exercise_files` maps a slot to
+    its exercises' solution file names ("py_inter.py") — the flat files an
+    older ExamShell may have pushed, which are moved into their folders
+    (without it none are). Returns a SyncResult."""
     if not is_configured(data_dir):
         raise SyncError(
             "sync isn't set up on this device — add your private repo in "
@@ -228,7 +254,11 @@ def sync(
         result,
     )
     _merge_solutions(
-        repo, solution_dirs, os.path.join(data_dir, BACKUP_DIRNAME), result
+        repo,
+        solution_dirs,
+        os.path.join(data_dir, BACKUP_DIRNAME),
+        result,
+        exercise_files or {},
     )
     with open(os.path.join(repo, "README.md"), "w", encoding="utf-8") as fh:
         fh.write(REPO_README)
@@ -543,17 +573,21 @@ def _backup_solution(
 def _unfold_flat_remote(
     remote_dir: str,
     slot: str,
+    known: Collection[str],
     mtimes: Dict[str, float],
     deleted: Dict[str, float],
+    result: SyncResult,
 ) -> None:
     """Move what an older ExamShell pushed flat (``<slot>/a.py``) into its
     folder (``<slot>/a/a.py``) in the repo copy, so it merges like every
-    other solution. Where the folder form is already there the flat file
-    stays, unsynced; flat headers stay too (copied into the folder of a
-    moved ``.c`` that includes them) — nothing in the repo is deleted."""
-    if not os.path.isdir(remote_dir) or os.path.islink(remote_dir):
-        return
-    names = sorted(os.listdir(remote_dir))
+    other solution. Only `known` file names (this slot's exercises) are
+    moved; other flat files stay where they are, unsynced, like a flat
+    file whose folder form is already there (reported as a conflict).
+    Flat headers stay too (copied into the folder of a moved ``.c`` that
+    includes them) — nothing in the repo is deleted."""
+    names = (
+        sorted(os.listdir(remote_dir)) if os.path.isdir(remote_dir) else []
+    )
 
     def plain_file(name: str) -> bool:
         path = os.path.join(remote_dir, name)
@@ -563,13 +597,16 @@ def _unfold_flat_remote(
     for name in names:
         stem, ext = os.path.splitext(name)
         new = "%s/%s" % (stem, name)
-        if ext not in (".py", ".c") or not _safe_key(new):
+        if name not in known or not _safe_key(new):
             continue
         if not plain_file(name):
             continue
         folder = os.path.join(remote_dir, stem)
         target = os.path.join(folder, name)
-        if os.path.lexists(target) or os.path.islink(folder):
+        if os.path.lexists(target):
+            result.conflicts.append(slot + "/" + name)
+            continue
+        if os.path.islink(folder):
             continue
         if os.path.lexists(folder) and not os.path.isdir(folder):
             continue
@@ -596,11 +633,11 @@ def _unfold_flat_remote(
     # file into the folder form, unless that form is in the repo already
     for key, when in sorted(deleted.items()):
         slot_part, _, name = key.partition("/")
-        stem, ext = os.path.splitext(name)
+        stem = os.path.splitext(name)[0]
         new = "%s/%s" % (stem, name)
         if (
             slot_part != slot
-            or ext not in (".py", ".c")
+            or name not in known
             or not _safe_key(new)
             or os.path.lexists(_key_path(remote_dir, new))
         ):
@@ -614,6 +651,7 @@ def _merge_solutions(
     solution_dirs: Mapping[str, str],
     backup_root: str,
     result: SyncResult,
+    exercise_files: Mapping[str, Collection[str]],
 ) -> None:
     manifest_path = os.path.join(repo, MANIFEST)
     try:
@@ -634,7 +672,14 @@ def _merge_solutions(
             remote_dir
         ):
             continue  # a repo that points outside itself: not followed
-        _unfold_flat_remote(remote_dir, slot, mtimes, deleted)
+        _unfold_flat_remote(
+            remote_dir,
+            slot,
+            set(exercise_files.get(slot, ())),
+            mtimes,
+            deleted,
+            result,
+        )
         local_files = _solution_files(local_dir)
         seen, removed = _solution_state(local_dir)
         # an unsafe or old flat name in the state is ignored, never

@@ -1826,11 +1826,16 @@ class ExamShellApp(App[None]):
 
         # the other tester's folder too, e.g. RENDU while the app is on C
         dirs = dict(shell_common.sync_dirs(self.sh, self.cfg), **self.rendus)
+        known = shell_common.sync_exercise_files()
         try:
             if setup_url:
-                result = sync.setup(setup_url, settings.DATA_DIR, dirs)
+                result = sync.setup(
+                    setup_url, settings.DATA_DIR, dirs, exercise_files=known
+                )
             else:
-                result = sync.sync(settings.DATA_DIR, dirs)
+                result = sync.sync(
+                    settings.DATA_DIR, dirs, exercise_files=known
+                )
         except sync.SyncError as exc:
             self.call_from_thread(
                 self.notify,

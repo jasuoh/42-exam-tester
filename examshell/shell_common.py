@@ -55,6 +55,7 @@ from typing import (
     List,
     Optional,
     Sequence,
+    Set,
     Tuple,
     TypeVar,
     Union,
@@ -1402,6 +1403,25 @@ def sync_dirs(sh: Tester, cfg: TesterConfig) -> Dict[str, str]:
     return dirs
 
 
+def sync_exercise_files() -> Dict[str, List[str]]:
+    """{slot: solution file names} of every exercise of both testers —
+    the flat files an older ExamShell may have pushed, which sync moves
+    into their folders. Other flat files in the repo are left alone."""
+    from c_exam import examshell as c_shell
+
+    from . import ranks
+
+    py: Set[str] = set()
+    for rank_id in ranks.CHOICES:
+        py.update(ranks.get(rank_id).all_exercises())
+    return {
+        "rendu": sorted(n + ".py" for n in py),
+        c_shell.SYNC_SLOT: sorted(
+            n + c_shell.SOURCE_EXT for n in c_shell.ALL_EXERCISES
+        ),
+    }
+
+
 def run_sync(
     sh: Tester, cfg: TesterConfig, setup_url: Optional[str] = None
 ) -> int:
@@ -1416,10 +1436,17 @@ def run_sync(
     try:
         if setup_url:
             result = sync.setup(
-                setup_url, settings.DATA_DIR, sync_dirs(sh, cfg)
+                setup_url,
+                settings.DATA_DIR,
+                sync_dirs(sh, cfg),
+                exercise_files=sync_exercise_files(),
             )
         else:
-            result = sync.sync(settings.DATA_DIR, sync_dirs(sh, cfg))
+            result = sync.sync(
+                settings.DATA_DIR,
+                sync_dirs(sh, cfg),
+                exercise_files=sync_exercise_files(),
+            )
     except sync.SyncError as exc:
         ui.error(str(exc))
         return 1
@@ -1591,7 +1618,11 @@ def auto_sync(
         )
     )
     try:
-        result = sync.sync(settings.DATA_DIR, sync_dirs(sh, cfg))
+        result = sync.sync(
+            settings.DATA_DIR,
+            sync_dirs(sh, cfg),
+            exercise_files=sync_exercise_files(),
+        )
     except (sync.SyncError, OSError) as exc:
         ui.warn(
             "auto-sync skipped — %s "
