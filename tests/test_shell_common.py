@@ -26,6 +26,7 @@ from examshell._types import Tester, TesterConfig
 from examshell import ui
 from examshell import session_store, shell_common, stats
 from examshell.grader import Failure, Report
+from tests import write_solution
 
 
 def _cfg(sh: Tester, **overrides: Any) -> TesterConfig:
@@ -292,10 +293,7 @@ class ExamRunTests(_TempDataDir):
     TRAINING = {".py": "py_fizzbuzz_list", ".c": "array_sum"}
 
     def _write(self, rendu: str, sh: Tester, name: str, text: str) -> str:
-        path = os.path.join(rendu, name + sh.SOURCE_EXT)
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        return path
+        return write_solution(rendu, name, text, sh.SOURCE_EXT)
 
     def test_new_exam_archives_earlier_exam_solutions(self) -> None:
         for sh in self.SHELLS:
@@ -412,7 +410,7 @@ class GradeTests(_TempDataDir):
         self.assertTrue(outcome.ok)
         self.assertTrue(
             outcome.filepath.endswith(
-                os.path.join("unused-rendu", "py_inter.py")
+                os.path.join("unused-rendu", "py_inter", "py_inter.py")
             )
         )
         self.assertEqual(len(stats.load_all(sh.TOOL)), 1)

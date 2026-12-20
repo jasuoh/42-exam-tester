@@ -17,6 +17,7 @@ from unittest import mock
 
 from examshell import examshell as py_shell
 from examshell import (
+    layout,
     session_store,
     settings,
     shell_common,
@@ -27,6 +28,7 @@ from examshell import (
 )
 from examshell.grader import Report
 from examshell.tui import clipboard
+from tests import write_solution
 
 HAVE_TEXTUAL = tui.available()
 if HAVE_TEXTUAL:
@@ -103,8 +105,7 @@ class TuiAppTests(_Isolated, unittest.IsolatedAsyncioTestCase):
         self.isolate()
 
     async def test_menu_to_practice_and_grade(self) -> None:
-        with open(os.path.join(self.rendu, "py_inter.py"), "w") as fh:
-            fh.write(GOOD_INTER)
+        write_solution(self.rendu, "py_inter", GOOD_INTER)
         app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
         async with app.run_test(size=(120, 36)) as pilot:
             self.assertIsInstance(app.screen, tui_app.MenuScreen)
@@ -218,9 +219,7 @@ class TuiAppTests(_Isolated, unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(session_store.load("py"))  # kept
 
         session_store.clear("py")
-        solution = os.path.join(self.rendu, "py_inter.py")
-        with open(solution, "w") as fh:
-            fh.write(GOOD_INTER)
+        solution = write_solution(self.rendu, "py_inter", GOOD_INTER)
         app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu), start="exam")
         async with app.run_test(size=(120, 36)) as pilot:
             await pilot.pause()
@@ -403,7 +402,7 @@ class TuiAppTests(_Isolated, unittest.IsolatedAsyncioTestCase):
         app = tui_app.ExamShellApp(
             py_shell, _cfg(self.rendu), start=("practice", "py_inter")
         )
-        path = os.path.join(self.rendu, "py_inter.py")
+        path = layout.exercise_path(self.rendu, "py_inter", ".py")
         with mock.patch(
             "shutil.which", return_value="/usr/bin/code"
         ), mock.patch("subprocess.Popen") as popen:
@@ -431,10 +430,7 @@ class TuiAppTests(_Isolated, unittest.IsolatedAsyncioTestCase):
                 await pilot.pause()
                 self.assertIsInstance(app.screen, tui_app.PracticeScreen)
                 self.assertTrue(
-                    any(
-                        "editor" in str(n.message)
-                        for n in app._notifications
-                    )
+                    any("editor" in str(n.message) for n in app._notifications)
                 )
 
     async def test_e_survives_an_editor_that_is_not_installed(self) -> None:
@@ -482,8 +478,7 @@ class TuiAppTests(_Isolated, unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(screen.log_entries), 1)
 
     async def test_subject_and_results_can_be_copied(self) -> None:
-        with open(os.path.join(self.rendu, "py_inter.py"), "w") as fh:
-            fh.write(GOOD_INTER)
+        write_solution(self.rendu, "py_inter", GOOD_INTER)
         app = tui_app.ExamShellApp(
             py_shell, _cfg(self.rendu), start=("practice", "py_inter")
         )

@@ -25,6 +25,7 @@ from examshell import ui
 from examshell import examshell, stats
 from examshell.exam_bank import EXERCISES, N_LEVELS
 from examshell.training_bank import DIFFICULTIES, TRAINING_EXERCISES
+from tests import write_solution
 
 
 def _cfg(rendu: str, **overrides: Any) -> examshell.Config:
@@ -228,7 +229,7 @@ class MakeStubTests(unittest.TestCase):
             cfg = _cfg(tmp)
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertTrue(examshell.make_stub("py_inter", cfg))
-            with open(tmp + "/py_inter.py", encoding="utf-8") as fh:
+            with open(tmp + "/py_inter/py_inter.py", encoding="utf-8") as fh:
                 content = fh.read()
             self.assertIn("def inter(", content)
 
@@ -237,7 +238,7 @@ class MakeStubTests(unittest.TestCase):
             cfg = _cfg(tmp)
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertTrue(examshell.make_stub("py_inter", cfg))
-            with open(tmp + "/py_inter.py", encoding="utf-8") as fh:
+            with open(tmp + "/py_inter/py_inter.py", encoding="utf-8") as fh:
                 content = fh.read()
             self.assertIn('if __name__ == "__main__"', content)
             # py_inter's first curated case is ["hello", "world"] -> "lo";
@@ -253,7 +254,9 @@ class MakeStubTests(unittest.TestCase):
             cfg = _cfg(tmp)
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertTrue(examshell.make_stub("py_fizzbuzz_list", cfg))
-            with open(tmp + "/py_fizzbuzz_list.py", encoding="utf-8") as fh:
+            with open(
+                tmp + "/py_fizzbuzz_list/py_fizzbuzz_list.py", encoding="utf-8"
+            ) as fh:
                 content = fh.read()
             self.assertIn("def fizzbuzz_list(", content)
             self.assertIn('if __name__ == "__main__"', content)
@@ -261,9 +264,7 @@ class MakeStubTests(unittest.TestCase):
     def test_never_overwrites_an_existing_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cfg = _cfg(tmp)
-            path = tmp + "/py_inter.py"
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write("# my own work\n")
+            path = write_solution(tmp, "py_inter", "# my own work\n")
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertFalse(examshell.make_stub("py_inter", cfg))
             with open(path, encoding="utf-8") as fh:
@@ -275,10 +276,9 @@ class GradeAllTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = _cfg(tmp, fuzz=0, seed=0)
 
-            with open(tmp + "/py_inter.py", "w", encoding="utf-8") as fh:
-                fh.write(
-                    "def inter(s1, s2):\n    return ''\n"
-                )  # wrong on purpose
+            write_solution(
+                tmp, "py_inter", "def inter(s1, s2):\n    return ''\n"
+            )  # wrong on purpose
 
             with mock.patch.object(
                 ui, "overview_table"
@@ -322,10 +322,7 @@ class GradeExerciseHintTests(unittest.TestCase):
     def _rendu_with_wrong_solution(self) -> str:
         rendu = tempfile.TemporaryDirectory()
         self.addCleanup(rendu.cleanup)
-        with open(
-            os.path.join(rendu.name, "py_inter.py"), "w", encoding="utf-8"
-        ) as fh:
-            fh.write(self.WRONG_SOLUTION)
+        write_solution(rendu.name, "py_inter", self.WRONG_SOLUTION)
         return rendu.name
 
     # These patch hints.diagnose() to a canned string so they test only
@@ -397,12 +394,11 @@ class GradeExerciseHintTests(unittest.TestCase):
     def test_curated_bank_hint_is_preferred_over_the_generic_one(self) -> None:
         rendu = tempfile.TemporaryDirectory()
         self.addCleanup(rendu.cleanup)
-        with open(
-            os.path.join(rendu.name, "py_prime_finder.py"),
-            "w",
-            encoding="utf-8",
-        ) as fh:
-            fh.write("def prime_finder(n):\n    return True\n")  # always fails
+        write_solution(
+            rendu.name,
+            "py_prime_finder",
+            "def prime_finder(n):\n    return True\n",  # always fails
+        )
         cfg = _cfg(rendu.name, fuzz=0, seed=0)
         rng = random.Random(0)
         with mock.patch.object(
@@ -425,13 +421,11 @@ class GradeExerciseHintTests(unittest.TestCase):
         ), contextlib.redirect_stdout(io.StringIO()):
             for _ in range(hints.STUCK_THRESHOLD - 1):
                 examshell.grade_exercise("py_inter", rng, cfg, mode="practice")
-            with open(
-                os.path.join(rendu, "py_inter.py"), "w", encoding="utf-8"
-            ) as fh:
-                fh.write(
-                    "def inter(s1, s2):\n"
-                    "    return sorted(set(s1) & set(s2))\n"
-                )
+            write_solution(
+                rendu,
+                "py_inter",
+                "def inter(s1, s2):\n    return sorted(set(s1) & set(s2))\n",
+            )
             with mock.patch.object(ui, "hint") as hint:
                 examshell.grade_exercise("py_inter", rng, cfg, mode="practice")
         hint.assert_not_called()

@@ -63,6 +63,7 @@ from typing import (
 
 from . import (
     hints,
+    layout,
     session_store,
     stats,
     ui,
@@ -245,7 +246,7 @@ def hide_advanced_flags(parser: argparse.ArgumentParser) -> None:
 
 
 def solution_path(sh: Tester, ex_name: str, cfg: TesterConfig) -> str:
-    return os.path.join(cfg.rendu, ex_name + sh.SOURCE_EXT)
+    return layout.exercise_path(cfg.rendu, ex_name, sh.SOURCE_EXT)
 
 
 def record(

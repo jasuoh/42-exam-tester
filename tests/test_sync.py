@@ -165,9 +165,16 @@ class SyncTests(unittest.TestCase):
         path = self.a.write("rendu", name, "old exam solution", 1000)
         self.a.setup(self.url)
         self.b.setup(self.url)
-        archive = shell_common.archive_exam_solutions(
-            sh, sh.default_config(rendu=self.a.dirs["rendu"])
-        )
+        # sync still sees flat files until it learns folders (later in
+        # this change), so archive the flat fixture.
+        with mock.patch.object(
+            shell_common,
+            "solution_path",
+            lambda sh, n, cfg: os.path.join(cfg.rendu, n + sh.SOURCE_EXT),
+        ):
+            archive = shell_common.archive_exam_solutions(
+                sh, sh.default_config(rendu=self.a.dirs["rendu"])
+            )
         assert archive is not None
         self.a.sync()
         result = self.b.sync()

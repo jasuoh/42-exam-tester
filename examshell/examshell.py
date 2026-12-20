@@ -17,8 +17,8 @@ A practice tester in the style of the real examshell / moulinette.
     python3 -m examshell --rank 04       # the Rank 04 pool instead
     python3 -m examshell --help          # every flag
 
-Put your solution in `rendu/<exercise_name>.py` and define the required
-function. The folder is created for you.
+Put your solution in `rendu/<exercise_name>/<exercise_name>.py` and define
+the required function. The folder is created for you.
 
 Which rank is active decides the exercise bank, the number of levels and
 the tag this student's stats/saved exam/reports are filed under — see
@@ -35,7 +35,7 @@ import sys
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from . import grader, ranks, settings, shell_common, ui
+from . import grader, layout, ranks, settings, shell_common, ui
 from ._types import Exercise
 
 # Used by the shared flow (examshell/shell_common.py), not here — kept
@@ -395,11 +395,12 @@ def _sample_cases(
 
 
 def write_stub(ex_name: str, cfg: Config) -> Tuple[bool, str, str]:
-    """Create rendu/<ex>.py with the required signature(s). Never overwrites.
+    """Create rendu/<ex>/<ex>.py with the required signature(s); never
+    overwrites.
     Returns (ok, kind, message) — kind names the ui function to report it
     with ("success" / "warn" / "error"); nothing is printed here."""
     ex = ALL_EXERCISES[ex_name]
-    path = os.path.join(cfg.rendu, ex_name + ".py")
+    path = layout.exercise_path(cfg.rendu, ex_name, ".py")
     if os.path.exists(path):
         return False, "warn", "%s already exists — not touching it" % path
     parts = grader.parts_of(ex)
@@ -462,7 +463,7 @@ def write_stub(ex_name: str, cfg: Config) -> Tuple[bool, str, str]:
             **shared,
         )
     try:
-        os.makedirs(cfg.rendu, exist_ok=True)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(body)
     except OSError as exc:
