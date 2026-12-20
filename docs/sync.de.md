@@ -96,11 +96,23 @@ nach. `make doctor` zeigt, ob Auto-Sync an ist.
 |---|---|
 | Übungshistorie (Stats, Readiness, Streak) | alles von beiden — nichts geht verloren |
 | pausiertes Exam | das **neuere** gewinnt; ein beendetes Exam bleibt beendet |
-| Lösungen in `rendu/` und `c_rendu/` | pro Datei gewinnt die **neuere** Änderung — die ältere wird in `~/.examshell/sync-backup/` aufgehoben |
+| Lösungen in `rendu/<übung>/` und `c_rendu/<übung>/` | pro Datei gewinnt die **neuere** Änderung — die ältere wird in `~/.examshell/sync-backup/` aufgehoben |
 | Einstellungen (Compiler, Zeitlimit, …) | **nicht** — die bleiben pro Gerät |
 
 Du musst nie selbst Git-Konflikte lösen: Der Tester führt beide Stände
 selbst zusammen und pusht dann.
+
+Lösungen wandern **ein Ordner pro Übung**, so wie du sie ablegst:
+`rendu/py_inter/py_inter.py`, `c_rendu/sort_list/sort_list.c` und die
+`list.h` daneben. `rendu/archive/`, versteckte Ordner und alles, was
+tiefer als der Übungsordner liegt, bleiben auf dem Gerät. Dateien, die
+ein älteres ExamShell flach hochgeladen hat (`rendu/py_inter.py`),
+verschiebt der erste Sync im Repo in ihren Ordner.
+
+> **ExamShell auf jedem Gerät aktualisieren, das du syncst**
+> (`make update`). Eine ältere Version kennt nur die alten flachen
+> Dateien: Sie sieht die Übungsordner nicht und lädt weiter flache Kopien
+> hoch, die aktualisierte Geräte ignorieren.
 
 Beim Start einer neuen Prüfung werden alte Lösungen lokal archiviert.
 Sync merkt sich diese Entfernung und hält auch auf anderen Geräten den
@@ -110,8 +122,6 @@ Sicherung an; eine neuere Bearbeitung gewinnt gegen eine ältere Entfernung.
 Auf einem neu verbundenen Gerät werden vorhandene Dateien wie bisher
 heruntergeladen. Die versteckte `.examshell-sync.json` im Lösungsordner
 speichert, was synchronisiert oder archiviert wurde; bitte aufbewahren.
-Alle Geräte sollten den aktualisierten Tester verwenden, damit sie
-Entfernungen berücksichtigen.
 
 Eine pausierte Prüfung bringt ihr eigenes Zeitlimit und ihre
 Bewertungsregeln mit. Gespeicherte Geräteeinstellungen gelten weiterhin

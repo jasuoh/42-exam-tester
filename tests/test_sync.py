@@ -21,6 +21,7 @@ from examshell import session_store, sync
 from examshell.shell_common import Session
 
 HAVE_GIT = shutil.which("git") is not None
+PY = "py_inter/py_inter.py"  # a solution, as sync keys it
 
 
 class Device(object):
@@ -40,8 +41,8 @@ class Device(object):
         return sync.sync(self.data, self.dirs, device=self.name)
 
     def write(self, slot: str, name: str, text: str, mtime: float) -> str:
-        os.makedirs(self.dirs[slot], exist_ok=True)
         path = os.path.join(self.dirs[slot], name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as fh:
             fh.write(text)
         os.utime(path, (mtime, mtime))
@@ -114,8 +115,8 @@ class SyncTests(unittest.TestCase):
         self.assertFalse(sync.is_configured(self.a.data))
 
     def test_solutions_and_history_travel_between_devices(self) -> None:
-        self.a.write("rendu", "py_inter.py", "A", 1000)
-        self.a.write("c_rendu", "rotone.c", "int main(){}", 1000)
+        self.a.write("rendu", PY, "A", 1000)
+        self.a.write("c_rendu", "rotone/rotone.c", "int main(){}", 1000)
         self.a.stats((1, "py_inter"), (2, "py_inter"))
         pushed = self.a.setup(self.url)
         self.assertEqual(pushed.pushed["solutions"], 2)
@@ -124,8 +125,10 @@ class SyncTests(unittest.TestCase):
         self.b.stats((3, "py_hidenp"))
         pulled = self.b.setup(self.url)
         self.assertEqual(pulled.pulled["solutions"], 2)
-        self.assertEqual(self.b.read("rendu", "py_inter.py"), "A")
-        self.assertEqual(self.b.read("c_rendu", "rotone.c"), "int main(){}")
+        self.assertEqual(self.b.read("rendu", PY), "A")
+        self.assertEqual(
+            self.b.read("c_rendu", "rotone/rotone.c"), "int main(){}"
+        )
         self.assertEqual(self.b.stat_lines(), [1, 2, 3])
 
         self.a.sync()  # A gets B's attempt too
@@ -137,76 +140,70 @@ class SyncTests(unittest.TestCase):
         )
 
     def test_newer_edit_wins_and_the_older_one_is_backed_up(self) -> None:
-        self.a.write("rendu", "py_inter.py", "old", 1000)
+        self.a.write("rendu", PY, "old", 1000)
         self.a.setup(self.url)
         self.b.setup(self.url)
-        self.b.write("rendu", "py_inter.py", "new on campus", 2000)
+        self.b.write("rendu", PY, "new on campus", 2000)
         self.b.sync()
-        self.a.write("rendu", "py_inter.py", "older edit on laptop", 1500)
+        self.a.write("rendu", PY, "older edit on laptop", 1500)
         result = self.a.sync()
-        self.assertEqual(self.a.read("rendu", "py_inter.py"), "new on campus")
+        self.assertEqual(self.a.read("rendu", PY), "new on campus")
         self.assertEqual(len(result.backups), 1)
         with open(result.backups[0]) as fh:
             self.assertEqual(fh.read(), "older edit on laptop")
 
     def test_a_local_edit_newer_than_the_repo_is_pushed(self) -> None:
-        self.a.write("rendu", "py_inter.py", "v1", 1000)
+        self.a.write("rendu", PY, "v1", 1000)
         self.a.setup(self.url)
         self.b.setup(self.url)
-        self.a.write("rendu", "py_inter.py", "v2", 3000)
+        self.a.write("rendu", PY, "v2", 3000)
         self.a.sync()
         self.b.sync()
-        self.assertEqual(self.b.read("rendu", "py_inter.py"), "v2")
+        self.assertEqual(self.b.read("rendu", PY), "v2")
 
     def test_new_exam_archive_is_not_restored_by_sync(self) -> None:
         from examshell import examshell as sh, shell_common
 
-        name = sh.STANDARD_LEVELS[1][0] + ".py"
-        path = self.a.write("rendu", name, "old exam solution", 1000)
+        ex = sh.STANDARD_LEVELS[1][0]
+        key = "%s/%s.py" % (ex, ex)
+        path = self.a.write("rendu", key, "old exam solution", 1000)
         self.a.setup(self.url)
         self.b.setup(self.url)
-        # sync still sees flat files until it learns folders (later in
-        # this change): the archive gets the folder layout, and the
-        # recorded folder keys are flattened back for the flat sync.
-        folder = os.path.join(self.a.dirs["rendu"], name[:-3])
-        os.makedirs(folder)
-        os.replace(path, os.path.join(folder, name))
-        real = sync.mark_removed
-        with mock.patch.object(
-            sync,
-            "mark_removed",
-            lambda rendu, keys: real(
-                rendu, [k.rsplit("/", 1)[-1] for k in keys]
-            ),
-        ):
-            archive = shell_common.archive_exam_solutions(
-                sh, sh.default_config(rendu=self.a.dirs["rendu"])
-            )
+        self.assertEqual(self.b.read("rendu", key), "old exam solution")
+        # the real archive records "<exercise>/<file>" keys, which sync
+        # carries to the other device as removals
+        archive = shell_common.archive_exam_solutions(
+            sh, sh.default_config(rendu=self.a.dirs["rendu"])
+        )
         assert archive is not None
         self.a.sync()
         result = self.b.sync()
         self.a.sync()
         self.assertFalse(os.path.exists(path))
         self.assertFalse(
-            os.path.exists(os.path.join(self.b.dirs["rendu"], name))
+            os.path.exists(os.path.join(self.b.dirs["rendu"], key))
         )
-        with open(os.path.join(archive, name[:-3], name)) as fh:
+        with open(os.path.join(archive, key)) as fh:
             self.assertEqual(fh.read(), "old exam solution")
         self.assertEqual(result.pulled["removals"], 1)
         with open(result.backups[0]) as fh:
             self.assertEqual(fh.read(), "old exam solution")
+        # the archive itself never travels
+        self.assertFalse(
+            os.path.exists(os.path.join(self.b.dirs["rendu"], "archive"))
+        )
 
     def test_archive_before_first_sync_is_still_remembered(self) -> None:
-        self.b.write("rendu", "py_inter.py", "old", 1000)
+        self.b.write("rendu", PY, "old", 1000)
         self.b.setup(self.url)
-        path = self.a.write("rendu", "py_inter.py", "old", 1000)
+        path = self.a.write("rendu", PY, "old", 1000)
         os.remove(path)
-        sync.mark_removed(self.a.dirs["rendu"], ["py_inter.py"])
+        sync.mark_removed(self.a.dirs["rendu"], [PY])
         self.a.setup(self.url)
         self.assertFalse(os.path.exists(path))
 
     def test_deleted_file_stays_deleted_and_can_be_created_again(self) -> None:
-        path = self.a.write("rendu", "py_inter.py", "old", 1000)
+        path = self.a.write("rendu", PY, "old", 1000)
         self.a.setup(self.url)
         self.b.setup(self.url)
         os.remove(path)
@@ -214,27 +211,25 @@ class SyncTests(unittest.TestCase):
             self.a.sync()
         self.b.sync()
         self.assertFalse(os.path.exists(path))
-        self.a.write("rendu", "py_inter.py", "new attempt", 3000)
+        self.a.write("rendu", PY, "new attempt", 3000)
         self.a.sync()
         self.b.sync()
-        self.assertEqual(self.b.read("rendu", "py_inter.py"), "new attempt")
+        self.assertEqual(self.b.read("rendu", PY), "new attempt")
 
     def test_edit_newer_than_removal_survives(self) -> None:
-        path = self.a.write("rendu", "py_inter.py", "old", 1000)
+        path = self.a.write("rendu", PY, "old", 1000)
         self.a.setup(self.url)
         self.b.setup(self.url)
         os.remove(path)
         with mock.patch.object(time, "time", return_value=2000):
             self.a.sync()
-        self.b.write("rendu", "py_inter.py", "new offline edit", 3000)
+        self.b.write("rendu", PY, "new offline edit", 3000)
         self.b.sync()
         self.a.sync()
-        self.assertEqual(
-            self.a.read("rendu", "py_inter.py"), "new offline edit"
-        )
+        self.assertEqual(self.a.read("rendu", PY), "new offline edit")
 
     def test_failed_push_keeps_pending_removal_for_retry(self) -> None:
-        path = self.a.write("rendu", "py_inter.py", "old", 1000)
+        path = self.a.write("rendu", PY, "old", 1000)
         self.a.setup(self.url)
         os.remove(path)
         real_git = sync._git
@@ -253,15 +248,264 @@ class SyncTests(unittest.TestCase):
         self.b.setup(self.url)
         self.assertFalse(os.path.exists(path))
         self.assertFalse(
-            os.path.exists(os.path.join(self.b.dirs["rendu"], "py_inter.py"))
+            os.path.exists(os.path.join(self.b.dirs["rendu"], PY))
         )
 
     def test_new_solution_folder_is_not_treated_as_deletion(self) -> None:
-        self.a.write("rendu", "py_inter.py", "old", 1000)
+        self.a.write("rendu", PY, "old", 1000)
         self.a.setup(self.url)
         self.a.dirs["rendu"] += "-new"
         self.a.sync()
-        self.assertEqual(self.a.read("rendu", "py_inter.py"), "old")
+        self.assertEqual(self.a.read("rendu", PY), "old")
+
+    def remote_commit(
+        self, files: Dict[str, str], manifest: Dict[str, Any]
+    ) -> None:
+        """Write `files` (repo paths) and the manifest straight into the
+        remote — what an older ExamShell or a tampered repo leaves."""
+        work = os.path.join(os.path.dirname(self.url), "hand")
+        shutil.rmtree(work, ignore_errors=True)
+        subprocess.run(
+            ["git", "clone", "-q", "-b", sync.BRANCH, self.url, work],
+            check=True,
+        )
+        git = ["git", "-C", work]
+        for rel, text in files.items():
+            path = os.path.join(work, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as fh:
+                fh.write(text)
+        with open(os.path.join(work, sync.MANIFEST), "w") as fh:
+            json.dump(manifest, fh)
+        ident = ["-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(git + ["add", "-A"], check=True)
+        subprocess.run(
+            git + ident + ["commit", "-q", "-m", "by hand"], check=True
+        )
+        subprocess.run(
+            git + ["push", "-q", "origin", "HEAD:" + sync.BRANCH],
+            check=True,
+        )
+
+    def repo_files(self, device: Device) -> List[str]:
+        """Every file under the device's working copy of solutions/."""
+        root = os.path.join(sync.repo_dir(device.data), "solutions")
+        return sorted(
+            os.path.relpath(os.path.join(d, f), root).replace(os.sep, "/")
+            for d, _dirs, files in os.walk(root)
+            for f in files
+        )
+
+    def test_nested_solution_round_trips(self) -> None:
+        self.a.write("rendu", PY, "py", 1000)
+        self.a.write("c_rendu", "sort_list/sort_list.c", "c", 1000)
+        self.a.write("c_rendu", "sort_list/list.h", "h", 1000)
+        self.a.setup(self.url)
+        self.assertEqual(
+            self.repo_files(self.a),
+            [
+                "c_rendu/sort_list/list.h",
+                "c_rendu/sort_list/sort_list.c",
+                "rendu/" + PY,
+            ],
+        )
+        with open(
+            os.path.join(sync.repo_dir(self.a.data), sync.MANIFEST)
+        ) as fh:
+            keys = sorted(json.load(fh)["solutions"])
+        self.assertEqual(
+            keys,
+            [
+                "c_rendu/sort_list/list.h",
+                "c_rendu/sort_list/sort_list.c",
+                "rendu/" + PY,
+            ],
+        )
+        self.b.setup(self.url)
+        self.assertEqual(self.b.read("c_rendu", "sort_list/list.h"), "h")
+        self.assertEqual(self.b.read("c_rendu", "sort_list/sort_list.c"), "c")
+        # an older local copy is backed up under its folder
+        self.b.write("rendu", PY, "newer on campus", 3000)
+        self.b.sync()
+        result = self.a.sync()
+        self.assertEqual(self.a.read("rendu", PY), "newer on campus")
+        self.assertEqual(len(result.backups), 1)
+        self.assertTrue(
+            result.backups[0].endswith(
+                os.path.join("rendu", "py_inter", "py_inter.py")
+            ),
+            result.backups[0],
+        )
+        with open(result.backups[0]) as fh:
+            self.assertEqual(fh.read(), "py")
+
+    def test_flat_remote_entry_is_migrated(self) -> None:
+        self.a.setup(self.url)
+        self.remote_commit(
+            {
+                "solutions/rendu/py_inter.py": "flat from an old device",
+                "solutions/rendu/py_union.py": "flat, folder exists",
+                "solutions/rendu/py_union/py_union.py": "folder",
+                "solutions/c_rendu/sort_list.c": '#include "list.h"\n',
+                "solutions/c_rendu/list.h": "struct s_list;\n",
+            },
+            {
+                "solutions": {
+                    "rendu/py_inter.py": 1000,
+                    "rendu/py_union.py": 1000,
+                    "rendu/py_union/py_union.py": 2000,
+                    "c_rendu/sort_list.c": 1000,
+                    "c_rendu/list.h": 1000,
+                },
+                "removed": {},
+            },
+        )
+        self.b.setup(self.url)
+        self.assertEqual(self.b.read("rendu", PY), "flat from an old device")
+        self.assertEqual(
+            self.b.read("rendu", "py_union/py_union.py"), "folder"
+        )
+        self.assertEqual(
+            self.b.read("c_rendu", "sort_list/sort_list.c"),
+            '#include "list.h"\n',
+        )
+        self.assertEqual(
+            self.b.read("c_rendu", "sort_list/list.h"), "struct s_list;\n"
+        )
+        # nothing flat comes down
+        for slot, name in (
+            ("rendu", "py_inter.py"),
+            ("rendu", "py_union.py"),
+            ("c_rendu", "sort_list.c"),
+            ("c_rendu", "list.h"),
+        ):
+            self.assertFalse(
+                os.path.exists(os.path.join(self.b.dirs[slot], name)), name
+            )
+        self.assertEqual(
+            self.repo_files(self.b),
+            [
+                "c_rendu/list.h",  # left alone: never delete remote data
+                "c_rendu/sort_list/list.h",
+                "c_rendu/sort_list/sort_list.c",
+                "rendu/py_inter/py_inter.py",
+                "rendu/py_union.py",  # the folder form was there already
+                "rendu/py_union/py_union.py",
+            ],
+        )
+        with open(
+            os.path.join(sync.repo_dir(self.b.data), sync.MANIFEST)
+        ) as fh:
+            mtimes = json.load(fh)["solutions"]
+        self.assertEqual(mtimes["rendu/py_inter/py_inter.py"], 1000)
+        self.assertNotIn("rendu/py_inter.py", mtimes)
+
+    def test_remote_traversal_is_skipped(self) -> None:
+        outside = os.path.join(os.path.dirname(self.url), "outside.py")
+        with open(outside, "w") as fh:
+            fh.write("not a solution of ours")
+        self.a.setup(self.url)
+        self.remote_commit(
+            {
+                "solutions/rendu/.hidden/x.py": "hidden",
+                "solutions/rendu/py_inter/.x.py": "hidden file",
+                "solutions/rendu/archive/py_inter/py_inter.py": "archived",
+                "solutions/rendu/py_inter/sub/deep.py": "too deep",
+                "solutions/x.py": "not in a slot",
+            },
+            {
+                "solutions": {},
+                "removed": {
+                    "rendu/../../outside.py": 9e9,
+                    "rendu/py_inter/../../x.py": 9e9,
+                },
+            },
+        )
+        self.b.write("rendu", "py_inter/sub/mine.py", "mine", 1000)
+        os.makedirs(self.b.dirs["rendu"], exist_ok=True)
+        with open(
+            os.path.join(self.b.dirs["rendu"], sync.SOLUTION_STATE), "w"
+        ) as fh:
+            json.dump(
+                {
+                    "seen": ["../outside.py"],
+                    "removed": {"../../outside.py": 9e9, "a/../b.py": 9e9},
+                },
+                fh,
+            )
+        result = self.b.setup(self.url)
+        found = sorted(
+            os.path.relpath(os.path.join(d, f), self.b.dirs["rendu"])
+            for d, _dirs, files in os.walk(self.b.dirs["rendu"])
+            for f in files
+        )
+        self.assertEqual(
+            found,
+            [sync.SOLUTION_STATE, os.path.join("py_inter", "sub", "mine.py")],
+        )
+        self.assertTrue(os.path.isfile(outside))
+        self.assertEqual(result.pulled["solutions"], 0)
+        self.assertEqual(result.pulled["removals"], 0)
+        self.assertEqual(result.pushed["removals"], 0)
+
+    def test_archive_folder_is_not_synced(self) -> None:
+        self.a.write("rendu", "archive/py_inter/py_inter.py", "old", 1000)
+        self.a.write("rendu", "archive/x.py", "old", 1000)
+        self.a.write("rendu", ".git/x.py", "old", 1000)
+        self.a.write("rendu", PY, "current", 1000)
+        self.a.setup(self.url)
+        self.assertEqual(self.repo_files(self.a), ["rendu/" + PY])
+        self.b.setup(self.url)
+        self.assertFalse(
+            os.path.exists(os.path.join(self.b.dirs["rendu"], "archive"))
+        )
+
+    def test_migrate_then_sync_records_no_removal(self) -> None:
+        from examshell import examshell as sh, shell_common
+
+        # what an older ExamShell left: flat files, flat state, flat repo
+        self.a.setup(self.url)
+        self.a.write("rendu", "py_inter.py", "A", 1000)
+        with open(
+            os.path.join(self.a.dirs["rendu"], sync.SOLUTION_STATE), "w"
+        ) as fh:
+            json.dump({"seen": ["py_inter.py"], "removed": {}}, fh)
+        self.remote_commit(
+            {"solutions/rendu/py_inter.py": "A"},
+            {"solutions": {"rendu/py_inter.py": 1000}, "removed": {}},
+        )
+        notice = shell_common.migrate_layout(
+            sh, sh.default_config(rendu=self.a.dirs["rendu"])
+        )
+        self.assertIsNotNone(notice)
+        result = self.a.sync()
+        self.assertEqual(result.pushed["removals"], 0)
+        self.assertEqual(result.pulled["removals"], 0)
+        self.assertEqual(result.backups, [])
+        self.assertEqual(self.a.read("rendu", PY), "A")
+        self.assertEqual(self.repo_files(self.a), ["rendu/" + PY])
+        self.b.setup(self.url)
+        self.assertEqual(self.b.read("rendu", PY), "A")
+
+    def test_legacy_flat_state_key_is_not_a_removal(self) -> None:
+        self.b.write("rendu", PY, "B", 1000)
+        self.b.setup(self.url)
+        os.makedirs(self.a.dirs["rendu"])
+        with open(
+            os.path.join(self.a.dirs["rendu"], sync.SOLUTION_STATE), "w"
+        ) as fh:
+            json.dump(
+                {
+                    "seen": ["py_inter.py"],
+                    "removed": {"py_union.py": 9e9},
+                },
+                fh,
+            )
+        result = self.a.setup(self.url)
+        self.assertEqual(result.pushed["removals"], 0)
+        self.assertEqual(self.a.read("rendu", PY), "B")
+        self.b.sync()
+        self.assertEqual(self.b.read("rendu", PY), "B")
 
     def test_paused_exam_resumes_on_the_other_device_and_stays_finished(
         self,

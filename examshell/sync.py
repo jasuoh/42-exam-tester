@@ -15,9 +15,13 @@ What travels, and how two devices' versions are combined:
                          tombstone — see session_store.clear() — so it
                          doesn't come back from the other device)
   reports/*.md           union (old exam reports; none are written any more)
-  rendu/, c_rendu/       per file, the newer edit wins; the older version
+  rendu/, c_rendu/       per <exercise>/<file> (one folder deep; the
+                         archive/, dot-folders and deeper files stay
+                         local), the newer edit wins; the older version
                          is kept in <data dir>/sync-backup/ — code is
-                         never thrown away
+                         never thrown away. A file an older ExamShell
+                         pushed flat (rendu/a.py) is moved into its
+                         folder in the repo first.
   config.json            NOT synced — settings like the compiler are
                          per device
 
@@ -40,6 +44,7 @@ import subprocess
 import time
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
+from . import layout
 from .settings import write_atomic
 
 REPO_DIRNAME = "sync-repo"
@@ -60,7 +65,11 @@ by hand — sync on each device instead (`s` in the app, or
 sharing solutions can count as cheating at 42.
 
 - `data/` — practice history, saved exams
-- `solutions/` — your `rendu/` and `c_rendu/` files
+- `solutions/` — your `rendu/` and `c_rendu/` files, one folder per
+  exercise (`solutions/rendu/<exercise>/<exercise>.py`)
+
+Update ExamShell on every device you sync: an older version only knows
+the old flat files and won't see the exercise folders.
 """
 
 
@@ -381,16 +390,46 @@ def _sha(path: str) -> str:
         return hashlib.sha256(fh.read()).hexdigest()
 
 
+def _safe_key(key: str) -> bool:
+    """A solution as sync names it: ``<exercise>/<file>``, exactly one
+    folder deep. Anything else — a path that climbs out (``..``), hides
+    (``.git``), goes deeper, or is the exam archive — is never synced,
+    whichever side it came from."""
+    parts = key.split("/")
+    if len(parts) != 2:
+        return False
+    for part in parts:
+        if (
+            not part
+            or part.startswith(".")
+            or "\\" in part
+            or os.sep in part
+            or (os.altsep is not None and os.altsep in part)
+        ):
+            return False
+    return parts[0] not in layout.SKIP_DIRS and parts[1].endswith(
+        SOLUTION_EXTS
+    )
+
+
 def _solution_files(folder: str) -> Set[str]:
+    """The ``<exercise>/<file>`` keys of the solutions in `folder`."""
     if not os.path.isdir(folder):
         return set()
-    return {
-        n
-        for n in os.listdir(folder)
-        if n.endswith(SOLUTION_EXTS)
-        and not n.startswith(".")
-        and os.path.isfile(os.path.join(folder, n))
-    }
+    keys: Set[str] = set()
+    for ex in os.listdir(folder):
+        sub = os.path.join(folder, ex)
+        if not os.path.isdir(sub) or os.path.islink(sub):
+            continue
+        for name in os.listdir(sub):
+            key = "%s/%s" % (ex, name)
+            if _safe_key(key) and os.path.isfile(os.path.join(sub, name)):
+                keys.add(key)
+    return keys
+
+
+def _key_path(folder: str, key: str) -> str:
+    return os.path.join(folder, *key.split("/"))
 
 
 def _timestamps(value: Any) -> Dict[str, float]:
@@ -470,6 +509,7 @@ def track_headers(
 
 def mark_removed(folder: str, names: Sequence[str]) -> None:
     """Remember an archive even before this folder's first sync.
+    `names` are ``<exercise>/<file>`` keys; others are kept but ignored.
 
     This stays beside the solutions, so changing --rendu cannot make a
     fresh folder look like deletions from the previously used one.
@@ -490,7 +530,7 @@ def _backup_solution(
     name: str,
     result: SyncResult,
 ) -> None:
-    backup = os.path.join(root, stamp, slot, name)
+    backup = os.path.join(root, stamp, slot, *name.split("/"))
     os.makedirs(os.path.dirname(backup), exist_ok=True)
     candidate, number = backup, 1
     while os.path.exists(candidate):
@@ -498,6 +538,75 @@ def _backup_solution(
         number += 1
     shutil.copy2(path, candidate)
     result.backups.append(candidate)
+
+
+def _unfold_flat_remote(
+    remote_dir: str,
+    slot: str,
+    mtimes: Dict[str, float],
+    deleted: Dict[str, float],
+) -> None:
+    """Move what an older ExamShell pushed flat (``<slot>/a.py``) into its
+    folder (``<slot>/a/a.py``) in the repo copy, so it merges like every
+    other solution. Where the folder form is already there the flat file
+    stays, unsynced; flat headers stay too (copied into the folder of a
+    moved ``.c`` that includes them) — nothing in the repo is deleted."""
+    if not os.path.isdir(remote_dir) or os.path.islink(remote_dir):
+        return
+    names = sorted(os.listdir(remote_dir))
+
+    def plain_file(name: str) -> bool:
+        path = os.path.join(remote_dir, name)
+        return os.path.isfile(path) and not os.path.islink(path)
+
+    headers = {n for n in names if n.endswith(".h") and plain_file(n)}
+    for name in names:
+        stem, ext = os.path.splitext(name)
+        new = "%s/%s" % (stem, name)
+        if ext not in (".py", ".c") or not _safe_key(new):
+            continue
+        if not plain_file(name):
+            continue
+        folder = os.path.join(remote_dir, stem)
+        target = os.path.join(folder, name)
+        if os.path.lexists(target) or os.path.islink(folder):
+            continue
+        if os.path.lexists(folder) and not os.path.isdir(folder):
+            continue
+        os.makedirs(folder, exist_ok=True)
+        os.rename(os.path.join(remote_dir, name), target)
+        old_key, new_key = slot + "/" + name, slot + "/" + new
+        if old_key in mtimes:
+            mtimes[new_key] = mtimes.pop(old_key)
+        if old_key in deleted:  # kept as well, for not-yet-updated devices
+            deleted[new_key] = max(deleted.get(new_key, 0), deleted[old_key])
+        if ext == ".c":
+            with open(target, encoding="utf-8", errors="replace") as fh:
+                code = fh.read()
+            for header in sorted(headers):
+                place = os.path.join(folder, header)
+                if '"%s"' % header not in code or os.path.lexists(place):
+                    continue
+                shutil.copy2(os.path.join(remote_dir, header), place)
+                if slot + "/" + header in mtimes:
+                    mtimes["%s/%s/%s" % (slot, stem, header)] = mtimes[
+                        slot + "/" + header
+                    ]
+    # a flat file archived on an older device: its removal follows the
+    # file into the folder form, unless that form is in the repo already
+    for key, when in sorted(deleted.items()):
+        slot_part, _, name = key.partition("/")
+        stem, ext = os.path.splitext(name)
+        new = "%s/%s" % (stem, name)
+        if (
+            slot_part != slot
+            or ext not in (".py", ".c")
+            or not _safe_key(new)
+            or os.path.lexists(_key_path(remote_dir, new))
+        ):
+            continue
+        new_key = slot + "/" + new
+        deleted[new_key] = max(deleted.get(new_key, 0), when)
 
 
 def _merge_solutions(
@@ -521,24 +630,34 @@ def _merge_solutions(
 
     for slot, local_dir in sorted(solution_dirs.items()):
         remote_dir = os.path.join(repo, "solutions", slot)
+        if os.path.islink(os.path.join(repo, "solutions")) or os.path.islink(
+            remote_dir
+        ):
+            continue  # a repo that points outside itself: not followed
+        _unfold_flat_remote(remote_dir, slot, mtimes, deleted)
         local_files = _solution_files(local_dir)
         seen, removed = _solution_state(local_dir)
+        # an unsafe or old flat name in the state is ignored, never
+        # turned into a removal
         for name in seen - local_files:
-            removed[name] = time.time()
+            if _safe_key(name):
+                removed[name] = time.time()
         # Keep pending removals even if commit/push later fails.
         _save_solution_state(local_dir, local_files, removed)
         for name in sorted(
             local_files | _solution_files(remote_dir) | set(removed)
         ):
-            if os.path.basename(name) != name or not name.endswith(
-                SOLUTION_EXTS
-            ):
+            if not _safe_key(name):
                 continue
             key = "%s/%s" % (slot, name)
             local, remote = (
-                os.path.join(local_dir, name),
-                os.path.join(remote_dir, name),
+                _key_path(local_dir, name),
+                _key_path(remote_dir, name),
             )
+            if os.path.islink(os.path.dirname(remote)) or os.path.islink(
+                remote
+            ):
+                continue
             has_local, has_remote = (
                 os.path.isfile(local),
                 os.path.isfile(remote),
@@ -581,13 +700,13 @@ def _merge_solutions(
                     _backup_solution(
                         local, backup_root, stamp, slot, name, result
                     )
-                os.makedirs(local_dir, exist_ok=True)
+                os.makedirs(os.path.dirname(local), exist_ok=True)
                 shutil.copyfile(remote, local)
                 if remote_mtime:
                     os.utime(local, (remote_mtime, remote_mtime))
                 result.pulled["solutions"] += 1
             else:
-                os.makedirs(remote_dir, exist_ok=True)
+                os.makedirs(os.path.dirname(remote), exist_ok=True)
                 shutil.copyfile(local, remote)
                 mtimes[key] = local_mtime
                 result.pushed["solutions"] += 1
