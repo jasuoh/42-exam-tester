@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
+from typing import Dict
 
-from examshell import layout
+from c_exam import examshell as c_shell
+from examshell import examshell as py_shell
+from examshell import layout, shell_common, sync
 
 
 class LayoutTests(unittest.TestCase):
@@ -39,6 +43,174 @@ class LayoutTests(unittest.TestCase):
         lines = layout.checklist("r/x/x.py")
         self.assertEqual(len(lines), 4)
         self.assertIn("r/x/x.py", lines[1])
+
+
+def _put(root: str, rel: str, text: str = "x\n") -> str:
+    path = os.path.join(root, *rel.split("/"))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    return path
+
+
+def _read(root: str, rel: str) -> str:
+    with open(os.path.join(root, *rel.split("/")), encoding="utf-8") as fh:
+        return fh.read()
+
+
+class MigrateTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+
+    def test_moves_flat_files(self) -> None:
+        _put(self.root, "py_inter.py", "a")
+        result = layout.migrate(self.root, ["py_inter", "py_union"], ".py", {})
+        self.assertEqual(result.moved, ["py_inter.py"])
+        self.assertEqual(result.conflicts, [])
+        self.assertEqual(_read(self.root, "py_inter/py_inter.py"), "a")
+        self.assertFalse(
+            os.path.exists(os.path.join(self.root, "py_inter.py"))
+        )
+
+    def test_conflict_leaves_both(self) -> None:
+        _put(self.root, "py_inter.py", "old")
+        _put(self.root, "py_inter/py_inter.py", "new")
+        result = layout.migrate(self.root, ["py_inter"], ".py", {})
+        self.assertEqual(result.moved, [])
+        self.assertEqual(result.conflicts, ["py_inter.py"])
+        self.assertEqual(_read(self.root, "py_inter.py"), "old")
+        self.assertEqual(_read(self.root, "py_inter/py_inter.py"), "new")
+
+    def test_second_run_moves_nothing(self) -> None:
+        _put(self.root, "py_inter.py")
+        layout.migrate(self.root, ["py_inter"], ".py", {})
+        again = layout.migrate(self.root, ["py_inter"], ".py", {})
+        self.assertEqual(again, layout.Migration([], []))
+
+    def test_ignores_archive_and_unknown_names(self) -> None:
+        _put(self.root, "archive/py_inter.py", "keep")
+        _put(self.root, "notes.py", "mine")
+        _put(self.root, ".hidden/py_inter.py", "keep")
+        result = layout.migrate(self.root, ["py_inter"], ".py", {})
+        self.assertEqual(result, layout.Migration([], []))
+        self.assertEqual(_read(self.root, "archive/py_inter.py"), "keep")
+        self.assertEqual(_read(self.root, "notes.py"), "mine")
+
+    def test_c_header_moves_with_its_file(self) -> None:
+        _put(self.root, "sort_list.c", "c")
+        _put(self.root, "list.h", "h")
+        result = layout.migrate(
+            self.root, ["sort_list"], ".c", {"sort_list": "list.h"}
+        )
+        self.assertEqual(result.moved, ["sort_list.c"])
+        self.assertEqual(_read(self.root, "sort_list/list.h"), "h")
+        self.assertFalse(os.path.exists(os.path.join(self.root, "list.h")))
+
+    def test_shared_header_is_copied_while_still_needed(self) -> None:
+        headers: Dict[str, str] = {"a": "list.h", "b": "list.h"}
+        _put(self.root, "a.c", "a")
+        _put(self.root, "b.c", "b")
+        _put(self.root, "b/b.c", "mine")  # conflict: b.c stays flat
+        _put(self.root, "list.h", "h")
+        result = layout.migrate(self.root, ["a", "b"], ".c", headers)
+        self.assertEqual(result.moved, ["a.c"])
+        self.assertEqual(result.conflicts, ["b.c"])
+        self.assertEqual(_read(self.root, "a/list.h"), "h")
+        self.assertEqual(_read(self.root, "list.h"), "h")  # b.c needs it
+
+    def test_shared_header_goes_to_every_folder(self) -> None:
+        headers = {"a": "list.h", "b": "list.h"}
+        _put(self.root, "a.c")
+        _put(self.root, "b.c")
+        _put(self.root, "list.h", "h")
+        layout.migrate(self.root, ["a", "b"], ".c", headers)
+        self.assertEqual(_read(self.root, "a/list.h"), "h")
+        self.assertEqual(_read(self.root, "b/list.h"), "h")
+        self.assertFalse(os.path.exists(os.path.join(self.root, "list.h")))
+
+    def test_existing_folder_header_is_never_overwritten(self) -> None:
+        _put(self.root, "a.c")
+        _put(self.root, "list.h", "flat")
+        _put(self.root, "a/list.h", "mine")
+        layout.migrate(self.root, ["a"], ".c", {"a": "list.h"})
+        self.assertEqual(_read(self.root, "a/list.h"), "mine")
+        self.assertEqual(_read(self.root, "list.h"), "flat")
+
+    def test_migration_renames_sync_state(self) -> None:
+        _put(self.root, "py_inter.py")
+        state = os.path.join(self.root, sync.SOLUTION_STATE)
+        with open(state, "w", encoding="utf-8") as fh:
+            json.dump(
+                {"seen": ["py_inter.py"], "removed": {"py_union.py": 5.0}},
+                fh,
+            )
+        sync.rename_seen(
+            self.root,
+            {
+                "py_inter.py": "py_inter/py_inter.py",
+                "py_union.py": "py_union/py_union.py",
+            },
+        )
+        with open(state, encoding="utf-8") as fh:
+            data = json.load(fh)
+        self.assertEqual(data["seen"], ["py_inter/py_inter.py"])
+        self.assertEqual(data["removed"], {"py_union/py_union.py": 5.0})
+
+    def test_rename_seen_without_state_file_is_a_noop(self) -> None:
+        sync.rename_seen(self.root, {"a.py": "a/a.py"})
+        self.assertFalse(
+            os.path.exists(os.path.join(self.root, sync.SOLUTION_STATE))
+        )
+
+
+class _Cfg:
+    def __init__(self, rendu: str) -> None:
+        self.rendu = rendu
+
+
+class MigrateLayoutTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+
+    def test_python_notice_and_state(self) -> None:
+        _put(self.root, "py_inter.py")
+        _put(self.root, sync.SOLUTION_STATE, '{"seen": ["py_inter.py"]}')
+        notice = shell_common.migrate_layout(
+            py_shell,
+            _Cfg(self.root),  # type: ignore[arg-type]
+        )
+        self.assertEqual(
+            notice, "moved 1 solutions into their exercise folders"
+        )
+        self.assertIn(
+            "py_inter/py_inter.py", _read(self.root, sync.SOLUTION_STATE)
+        )
+
+    def test_nothing_to_do_is_silent(self) -> None:
+        self.assertIsNone(
+            shell_common.migrate_layout(
+                py_shell,
+                _Cfg(self.root),  # type: ignore[arg-type]
+            )
+        )
+
+    def test_c_conflict_notice_and_header(self) -> None:
+        _put(self.root, "sort_list.c")
+        _put(self.root, "list.h", "h")
+        _put(self.root, "ft_list_size.c")
+        _put(self.root, "ft_list_size/ft_list_size.c", "mine")
+        notice = shell_common.migrate_layout(
+            c_shell,
+            _Cfg(self.root),  # type: ignore[arg-type]
+        )
+        assert notice is not None
+        self.assertIn("moved 1", notice)
+        self.assertIn("1 left in place", notice)
+        self.assertEqual(_read(self.root, "sort_list/list.h"), "h")
 
 
 if __name__ == "__main__":

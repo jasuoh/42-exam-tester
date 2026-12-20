@@ -44,10 +44,12 @@ def run(
     cfg: TesterConfig,
     start: Union[None, str, Tuple[str, str]] = None,
     rendus: Optional[Dict[str, str]] = None,
+    notice: Optional[str] = None,
 ) -> int:
     """Run the app for tester module `sh`. `start` is None (main menu),
     "exam", "practice", or ("practice", exercise_name); `rendus` the
-    other testers' solution folders by SYNC_SLOT. Returns a process exit
+    other testers' solution folders by SYNC_SLOT; `notice` is shown once
+    on start (the layout migration). Returns a process exit
     code."""
     from .. import settings
     from .app import ExamShellApp
@@ -55,6 +57,11 @@ def run(
     # never picked an exam (switch_exam / --rank remember it): ask once
     ask_exam = start is None and not settings.load_config().get("tester")
     ExamShellApp(
-        sh, cfg, start=start, ask_exam=ask_exam, rendus=rendus
+        sh,
+        cfg,
+        start=start,
+        ask_exam=ask_exam,
+        rendus=rendus,
+        notice=notice,
     ).run()
     return 0

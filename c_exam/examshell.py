@@ -784,6 +784,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         color=False if args.no_color else None,
     )
     cfg = Config(args)
+    notice = shell_common.migrate_layout(_SH, cfg)
+    if notice and not args.tui:
+        ui.note(notice)
 
     if args.save_config:
         ok = settings.save_config(
@@ -920,16 +923,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     # other device's progress first and push this one's when it ends.
     shell_common.auto_sync(_SH, cfg, "start")
     try:
-        return run_interactive(args, cfg)
+        return run_interactive(args, cfg, notice)
     finally:
         shell_common.auto_sync(_SH, cfg, "end")
 
 
-def run_interactive(args: argparse.Namespace, cfg: Config) -> int:
+def run_interactive(
+    args: argparse.Namespace, cfg: Config, notice: Optional[str] = None
+) -> int:
     """The modes that keep the student in a session: full-screen app, exam,
     practice, training, drill, or the menu."""
     if args.tui:
-        code = shell_common.run_tui(_SH, cfg, args)
+        code = shell_common.run_tui(_SH, cfg, args, notice=notice)
         if code is not None:
             return code
 

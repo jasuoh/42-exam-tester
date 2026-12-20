@@ -828,7 +828,7 @@ def list_ranks() -> None:
 
 
 def run_tui_on_last_exam(
-    args: argparse.Namespace, cfg: Config
+    args: argparse.Namespace, cfg: Config, notice: Optional[str] = None
 ) -> Optional[int]:
     """`make` opens on the C exam when that's the one the full-screen
     app was switched to last — unless --rank (or a Python exercise to
@@ -838,19 +838,22 @@ def run_tui_on_last_exam(
         or args.practice
         or settings.load_config().get("tester") != "c"
     ):
-        return shell_common.run_tui(_SH, cfg, args)
+        return shell_common.run_tui(_SH, cfg, args, notice=notice)
     from c_exam import examshell as c_shell
 
     keep = {
         k: getattr(cfg, k, None)
         for k in ("relaxed", "time_limit", "blind", "no_update_check")
     }
+    c_cfg = c_shell.default_config(**keep)
+    c_notice = shell_common.migrate_layout(c_shell, c_cfg)
     # --rendu is Python's folder: kept for a later switch back to Python
     return shell_common.run_tui(
         c_shell,
-        c_shell.default_config(**keep),
+        c_cfg,
         args,
         rendus={SYNC_SLOT: cfg.rendu},
+        notice="; ".join(n for n in (notice, c_notice) if n) or None,
     )
 
 
@@ -943,6 +946,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     # Without --rank, the rank picked last (rank_menu(), the full-screen
     # app) — except for --check, where no --rank means every rank.
     use_rank(args.rank or (None if args.check else saved_rank()))
+    notice = shell_common.migrate_layout(_SH, cfg)
+    if notice and not args.tui:
+        ui.note(notice)
 
     if args.save_config:
         ok = settings.save_config(
@@ -1039,7 +1045,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     # other device's progress first and push this one's when it ends.
     shell_common.auto_sync(_SH, cfg, "start")
     try:
-        return run_interactive(args, cfg)
+        return run_interactive(args, cfg, notice)
     finally:
         shell_common.auto_sync(_SH, cfg, "end")
 
@@ -1049,14 +1055,16 @@ def saved_rank() -> Optional[str]:
     return ranks.normalize(settings.load_config().get("rank"))
 
 
-def run_interactive(args: argparse.Namespace, cfg: Config) -> int:
+def run_interactive(
+    args: argparse.Namespace, cfg: Config, notice: Optional[str] = None
+) -> int:
     """The modes that keep the student in a session: full-screen app, exam,
     practice, training, drill, or the menu."""
     if args.rank:
         # an explicit `--rank 04` is the exam picked last, too
         settings.remember_exam("py" + RANK.id)
     if args.tui:
-        code = run_tui_on_last_exam(args, cfg)
+        code = run_tui_on_last_exam(args, cfg, notice)
         if code is not None:
             return code
 

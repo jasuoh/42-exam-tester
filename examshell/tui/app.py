@@ -1262,8 +1262,10 @@ class ExamShellApp(App[None]):
         start: Union[None, str, Tuple[str, str]] = None,
         ask_exam: bool = False,
         rendus: Optional[Dict[str, str]] = None,
+        notice: Optional[str] = None,
     ) -> None:
         super().__init__()
+        self.start_notice = notice
         self.sh, self.cfg, self.start = sh, cfg, start
         # each tester's solution folder (by SYNC_SLOT), so a switch keeps
         # --rendu / `make RENDU=...` instead of falling back to ./rendu
@@ -1394,6 +1396,8 @@ class ExamShellApp(App[None]):
             getattr(self.cfg, "no_update_check", False)
         )
         self.push_screen(MenuScreen())
+        if self.start_notice:
+            self.notify(self.start_notice)
         if self.start == "exam":
             self.push_screen(ExamScreen())
         elif self.start == "practice":
@@ -1755,6 +1759,9 @@ class ExamShellApp(App[None]):
         self.cfg = new_sh.default_config(**keep)
         self.sh = new_sh
         self.notify("Switched to %s" % self.label())
+        moved = shell_common.migrate_layout(new_sh, self.cfg)
+        if moved:
+            self.notify(moved)
         if isinstance(self.screen, MenuScreen):
             self.screen.refresh_menu()
         elif isinstance(self.screen, SettingsScreen):

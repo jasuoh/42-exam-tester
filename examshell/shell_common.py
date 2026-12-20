@@ -249,6 +249,40 @@ def solution_path(sh: Tester, ex_name: str, cfg: TesterConfig) -> str:
     return layout.exercise_path(cfg.rendu, ex_name, sh.SOURCE_EXT)
 
 
+def migrate_layout(sh: Tester, cfg: TesterConfig) -> Optional[str]:
+    """Move old flat solutions into their exercise folders (once; see
+    layout.migrate). Returns a one-line notice, or None if nothing moved
+    and nothing is in the way."""
+    from . import sync
+
+    headers: Dict[str, str] = {}
+    if sh.SOURCE_EXT == ".c":
+        from c_exam import grader as c_grader
+
+        for name, ex in sh.ALL_EXERCISES.items():
+            header = c_grader.header_filename(ex)
+            if header:
+                headers[name] = header
+    ext = sh.SOURCE_EXT
+    result = layout.migrate(cfg.rendu, sh.ALL_EXERCISES, ext, headers)
+    if result.moved:
+        sync.rename_seen(
+            cfg.rendu,
+            {f: "%s/%s" % (f[: -len(ext)], f) for f in result.moved},
+        )
+    if not result.moved and not result.conflicts:
+        return None
+    notice = "moved %d solutions into their exercise folders" % len(
+        result.moved
+    )
+    if result.conflicts:
+        notice += (
+            " — %d left in place: a file already exists in the folder"
+            % (len(result.conflicts))
+        )
+    return notice
+
+
 def record(
     sh: Tester, ex_name: str, report: Report, cfg: TesterConfig, mode: str
 ) -> GradeOutcome:
@@ -1302,6 +1336,7 @@ def run_tui(
     cfg: TesterConfig,
     args: argparse.Namespace,
     rendus: Optional[Dict[str, str]] = None,
+    notice: Optional[str] = None,
 ) -> Optional[int]:
     """--tui: hand over to the full-screen app (examshell/tui/) when it can run
     here, starting where the other flags point (--exam, --practice X).
@@ -1324,7 +1359,7 @@ def run_tui(
             start = ("practice", name)
         else:
             start = "practice"
-    return tui.run(sh, cfg, start, rendus)
+    return tui.run(sh, cfg, start, rendus, notice)
 
 
 def sync_dirs(sh: Tester, cfg: TesterConfig) -> Dict[str, str]:
