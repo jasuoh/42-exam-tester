@@ -312,11 +312,9 @@ class ExamRunTests(_TempDataDir):
                 self.assertEqual(
                     os.path.dirname(archive), os.path.join(rendu, "archive")
                 )
-                self.assertEqual(
-                    os.listdir(archive), [exam_ex + sh.SOURCE_EXT]
-                )
+                self.assertEqual(os.listdir(archive), [exam_ex])
                 with open(
-                    os.path.join(archive, exam_ex + sh.SOURCE_EXT),
+                    os.path.join(archive, exam_ex, exam_ex + sh.SOURCE_EXT),
                     encoding="utf-8",
                 ) as fh:
                     self.assertEqual(fh.read(), "old solution\n")
@@ -333,6 +331,38 @@ class ExamRunTests(_TempDataDir):
                     os.path.isfile(
                         shell_common.solution_path(sh, training_ex, run.cfg)
                     )
+                )
+
+    def test_archive_moves_exercise_folders(self) -> None:
+        for sh in self.SHELLS:
+            with self.subTest(
+                tester=sh.TOOL
+            ), tempfile.TemporaryDirectory() as rendu:
+                exam_ex = sorted(sh.STANDARD_LEVELS[1])[0]
+                training_ex = self.TRAINING[sh.SOURCE_EXT]
+                self._write(rendu, sh, exam_ex, "old\n")
+                extra = os.path.join(rendu, exam_ex, "notes.txt")
+                with open(extra, "w", encoding="utf-8") as fh:
+                    fh.write("keep me\n")
+                self._write(rendu, sh, training_ex, "practice\n")
+
+                archive = shell_common.archive_exam_solutions(
+                    sh, _cfg(sh, rendu=rendu)
+                )
+
+                assert archive is not None
+                moved = os.path.join(archive, exam_ex)
+                self.assertTrue(
+                    os.path.isfile(
+                        os.path.join(moved, exam_ex + sh.SOURCE_EXT)
+                    )
+                )
+                self.assertTrue(
+                    os.path.isfile(os.path.join(moved, "notes.txt"))
+                )
+                self.assertFalse(os.path.exists(os.path.join(rendu, exam_ex)))
+                self.assertTrue(
+                    os.path.isdir(os.path.join(rendu, training_ex))
                 )
 
     def test_each_new_exam_gets_its_own_archive(self) -> None:

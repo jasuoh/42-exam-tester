@@ -354,20 +354,22 @@ def exam_config(sh: Tester, cfg: _Config) -> _Config:
 
 
 def archive_exam_solutions(sh: Tester, cfg: TesterConfig) -> Optional[str]:
-    """Move every solution to an exam exercise out of cfg.rendu into
-    <rendu>/archive/<now>/ — a new folder each time, so every exam's work
-    stays together. Practice-only files are left alone. Returns the folder,
-    or None if there was nothing to move. The archive is a subdirectory, so
-    grading and sync (both top-level only) skip it."""
+    """Move the folder of every exam exercise out of cfg.rendu into
+    <rendu>/archive/<now>/<exercise>/ — a new stamp folder each time, so
+    every exam's work stays together. Practice-only folders are left
+    alone. Returns the stamp folder, or None if there was nothing to move.
+    The archive is a subdirectory of rendu, so grading and sync skip it."""
     from . import sync
 
     exam_exercises = {n for pool in sh.STANDARD_LEVELS.values() for n in pool}
-    paths = [
-        path
-        for path in (solution_path(sh, n, cfg) for n in sorted(exam_exercises))
-        if os.path.isfile(path)
+    # an exercise counts once its solution file is there; the whole
+    # folder moves with it (headers, notes), nothing is picked apart
+    names = [
+        n
+        for n in sorted(exam_exercises)
+        if os.path.isfile(solution_path(sh, n, cfg))
     ]
-    if not paths:
+    if not names:
         return None
     base = os.path.join(
         cfg.rendu,
@@ -379,9 +381,15 @@ def archive_exam_solutions(sh: Tester, cfg: TesterConfig) -> Optional[str]:
         n += 1
         folder = "%s-%d" % (base, n)
     os.makedirs(folder)
-    for path in paths:
-        os.replace(path, os.path.join(folder, os.path.basename(path)))
-    sync.mark_removed(cfg.rendu, [os.path.basename(path) for path in paths])
+    keys: List[str] = []
+    for name in names:
+        source = os.path.join(cfg.rendu, name)
+        for dirpath, _dirs, files in os.walk(source):
+            for fname in files:
+                rel = os.path.relpath(os.path.join(dirpath, fname), source)
+                keys.append(name + "/" + rel.replace(os.sep, "/"))
+        os.replace(source, os.path.join(folder, name))
+    sync.mark_removed(cfg.rendu, keys)
     return folder
 
 

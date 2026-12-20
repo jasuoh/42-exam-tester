@@ -166,11 +166,18 @@ class SyncTests(unittest.TestCase):
         self.a.setup(self.url)
         self.b.setup(self.url)
         # sync still sees flat files until it learns folders (later in
-        # this change), so archive the flat fixture.
+        # this change): the archive gets the folder layout, and the
+        # recorded folder keys are flattened back for the flat sync.
+        folder = os.path.join(self.a.dirs["rendu"], name[:-3])
+        os.makedirs(folder)
+        os.replace(path, os.path.join(folder, name))
+        real = sync.mark_removed
         with mock.patch.object(
-            shell_common,
-            "solution_path",
-            lambda sh, n, cfg: os.path.join(cfg.rendu, n + sh.SOURCE_EXT),
+            sync,
+            "mark_removed",
+            lambda rendu, keys: real(
+                rendu, [k.rsplit("/", 1)[-1] for k in keys]
+            ),
         ):
             archive = shell_common.archive_exam_solutions(
                 sh, sh.default_config(rendu=self.a.dirs["rendu"])
@@ -183,7 +190,7 @@ class SyncTests(unittest.TestCase):
         self.assertFalse(
             os.path.exists(os.path.join(self.b.dirs["rendu"], name))
         )
-        with open(os.path.join(archive, name)) as fh:
+        with open(os.path.join(archive, name[:-3], name)) as fh:
             self.assertEqual(fh.read(), "old exam solution")
         self.assertEqual(result.pulled["removals"], 1)
         with open(result.backups[0]) as fh:
