@@ -6,6 +6,7 @@ critères :
   3. Tertiaire  : par nombre de voyelles (croissant)
   4. Les chaînes égales conservent leur ordre d'entrée d'origine
      (tri stable).
+sorted() et .sort() sont interdits — implémentez le tri vous-même.
 
     def cryptic_sorter(strings: list[str]) -> list[str]:
 
