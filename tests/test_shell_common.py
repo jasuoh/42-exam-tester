@@ -365,6 +365,59 @@ class ExamRunTests(_TempDataDir):
                     os.path.isdir(os.path.join(rendu, training_ex))
                 )
 
+    def test_archive_records_every_file_as_removed(self) -> None:
+        sh = py_shell
+        with tempfile.TemporaryDirectory() as rendu:
+            ex = sorted(sh.STANDARD_LEVELS[1])[0]
+            self._write(rendu, sh, ex, "old\n")
+            for rel in ("notes.txt", os.path.join("sub", "x.txt")):
+                path = os.path.join(rendu, ex, rel)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write("x\n")
+            with mock.patch("examshell.sync.mark_removed") as marked:
+                shell_common.archive_exam_solutions(sh, _cfg(sh, rendu=rendu))
+            marked.assert_called_once()
+            root, keys = marked.call_args[0]
+            self.assertEqual(root, rendu)
+            self.assertEqual(
+                sorted(keys),
+                sorted(
+                    [
+                        ex + "/" + ex + ".py",
+                        ex + "/notes.txt",
+                        ex + "/sub/x.txt",
+                    ]
+                ),
+            )
+
+    def test_archive_failure_still_records_moved_folders(self) -> None:
+        sh = py_shell
+        with tempfile.TemporaryDirectory() as rendu:
+            first, second = sorted(sh.STANDARD_LEVELS[1])[:2]
+            self._write(rendu, sh, first, "a\n")
+            self._write(rendu, sh, second, "b\n")
+            real = os.replace
+            calls: List[str] = []
+
+            def flaky(src: str, dst: str) -> None:
+                calls.append(src)
+                if len(calls) == 2:
+                    raise OSError("disk says no")
+                real(src, dst)
+
+            with mock.patch("examshell.sync.mark_removed") as marked:
+                with mock.patch.object(os, "replace", flaky):
+                    with self.assertRaises(OSError):
+                        shell_common.archive_exam_solutions(
+                            sh, _cfg(sh, rendu=rendu)
+                        )
+            marked.assert_called_once()
+            self.assertEqual(
+                marked.call_args[0][1], [first + "/" + first + ".py"]
+            )
+            self.assertTrue(os.path.isdir(os.path.join(rendu, second)))
+
     def test_each_new_exam_gets_its_own_archive(self) -> None:
         sh = py_shell
         with tempfile.TemporaryDirectory() as rendu:

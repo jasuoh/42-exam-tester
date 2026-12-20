@@ -382,14 +382,21 @@ def archive_exam_solutions(sh: Tester, cfg: TesterConfig) -> Optional[str]:
         folder = "%s-%d" % (base, n)
     os.makedirs(folder)
     keys: List[str] = []
-    for name in names:
-        source = os.path.join(cfg.rendu, name)
-        for dirpath, _dirs, files in os.walk(source):
-            for fname in files:
-                rel = os.path.relpath(os.path.join(dirpath, fname), source)
-                keys.append(name + "/" + rel.replace(os.sep, "/"))
-        os.replace(source, os.path.join(folder, name))
-    sync.mark_removed(cfg.rendu, keys)
+    try:
+        for name in names:
+            source = os.path.join(cfg.rendu, name)
+            found: List[str] = []
+            for dirpath, _dirs, files in os.walk(source):
+                for fname in files:
+                    rel = os.path.relpath(os.path.join(dirpath, fname), source)
+                    found.append(name + "/" + rel.replace(os.sep, "/"))
+            os.replace(source, os.path.join(folder, name))
+            keys.extend(found)
+    finally:
+        # folders already moved are recorded even if a later move fails,
+        # so sync can't mistake their missing files for plain deletions
+        if keys:
+            sync.mark_removed(cfg.rendu, keys)
     return folder
 
 
