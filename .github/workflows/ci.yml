@@ -23,8 +23,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         # ui.py has a `rich`-present and a plain-ANSI code path; both need
-        # covering since `rich` is an optional dependency (README: "No
-        # dependencies are required").
+        # covering since a bare `python3 -m examshell` (no `make install`)
+        # still runs without `rich`.
         rich: [true, false]
     runs-on: ${{ matrix.os }}
     steps:
