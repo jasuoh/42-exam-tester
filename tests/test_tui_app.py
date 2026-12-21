@@ -648,15 +648,47 @@ class TuiGuideTests(_Isolated, unittest.IsolatedAsyncioTestCase):
             # the last step names two pages: a chooser, then the page
             screen.index = len(screen.guide.steps) - 1
             self.assertGreater(len(screen.guide.steps[-1].see), 1)
-            await pilot.press("c")
-            self.assertIsInstance(app.screen, tui_app.ChoiceModal)
-            await pilot.press("enter")
-            await pilot.pause()
+            with mock.patch.object(
+                guides, "load_concept", wraps=guides.load_concept
+            ) as load:
+                await pilot.press("c")
+                self.assertIsInstance(app.screen, tui_app.ChoiceModal)
+                await pilot.press("enter")
+                await pilot.pause()
+            # read once each for the chooser, not again on the pick
+            self.assertEqual(load.call_count, len(screen.guide.steps[-1].see))
             modal = app.screen
             assert isinstance(modal, tui_app.ConceptModal)
             self.assertEqual(modal.concept.name, screen.guide.steps[-1].see[0])
             await pilot.press("escape")
             self.assertIs(app.screen, screen)
+
+    async def test_a_blank_answer_reveals_without_a_verdict(self) -> None:
+        app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
+        async with app.run_test(size=(120, 40)) as pilot:
+            tui_app.open_guide(app, "py_cryptic_sorter")
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, tui_app.GuideScreen)
+            await pilot.press("space", "space", "space")  # step 2 predict
+            self.assertIsInstance(app.screen, tui_app.PromptModal)
+            await pilot.press("space", "space", "enter")
+            self.assertIs(app.screen, screen)
+            self.assertTrue(screen.revealed[1])
+            self.assertIsNone(screen.answers[1])
+
+    async def test_concept_fits_80_columns(self) -> None:
+        app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
+        async with app.run_test(size=(80, 40)) as pilot:
+            tui_app.open_guide(app, "py_cryptic_sorter")
+            await pilot.pause()
+            await pilot.press("space", "space", "c")  # tuple-comparison
+            await pilot.pause()
+            modal = app.screen
+            assert isinstance(modal, tui_app.ConceptModal)
+            box = modal.query_one("#concept").region
+            self.assertGreaterEqual(box.x, 0)
+            self.assertLessEqual(box.right, 80)
 
     async def test_broken_guide_falls_back(self) -> None:
         app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
@@ -671,7 +703,8 @@ class TuiGuideTests(_Isolated, unittest.IsolatedAsyncioTestCase):
             self.assertIn("py_cryptic_sorter.txt:3", self._messages(app))
             # no guide at all: the same fallback
             await pilot.press("escape")
-            tui_app.open_guide(app, "py_inter")
+            with mock.patch.object(guides, "load_guide", return_value=None):
+                tui_app.open_guide(app, "py_cryptic_sorter")
             await pilot.pause()
             self.assertIsInstance(app.screen, tui_app.PracticeScreen)
             self.assertIn("no guide", self._messages(app))

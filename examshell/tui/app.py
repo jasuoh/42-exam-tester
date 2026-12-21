@@ -954,8 +954,8 @@ class GuideScreen(SplitScreen):
         self.show_step()
 
     def after_predict(self, i: int, answer: Optional[str]) -> None:
-        # esc (None) or an empty line: revealed, without a verdict
-        self.answers[i] = answer or None
+        # esc (None) or a blank line: revealed, without a verdict
+        self.answers[i] = (answer or "").strip() or None
         self.revealed[i] = True
         self.show_step()
 
@@ -968,18 +968,20 @@ class GuideScreen(SplitScreen):
         see = self.guide.steps[self.index].see
         if not see:
             self.notify("no concept page for this step")
-        elif len(see) == 1:
-            self.open_concept(see[0])
-        else:
-            choices = []
-            for name in see:
-                concept = self.load_concept(name)
-                if concept is not None:
-                    choices.append((name, concept.title))
-            if choices:  # each missing one has been named already
-                self.app.push_screen(
-                    ChoiceModal("Concept", choices), self.open_concept
-                )
+            return
+        pages: Dict[str, guides.Concept] = {}
+        for name in see:
+            concept = self.load_concept(name)
+            if concept is not None:
+                pages[name] = concept
+        if len(see) == 1:
+            self.open_concept(pages, see[0])
+        elif pages:  # each missing one has been named already
+            choices = [(name, c.title) for name, c in pages.items()]
+            self.app.push_screen(
+                ChoiceModal("Concept", choices),
+                partial(self.open_concept, pages),
+            )
 
     def load_concept(self, name: str) -> Optional[guides.Concept]:
         try:
@@ -991,8 +993,10 @@ class GuideScreen(SplitScreen):
             self.notify("no concept page %r" % name, severity="warning")
         return concept
 
-    def open_concept(self, name: Optional[str]) -> None:
-        concept = self.load_concept(name) if name else None
+    def open_concept(
+        self, pages: Dict[str, guides.Concept], name: Optional[str]
+    ) -> None:
+        concept = pages.get(name) if name else None
         if concept is not None:
             self.app.push_screen(ConceptModal(concept))
 
@@ -1399,7 +1403,7 @@ class ExamShellApp(App[None]):
         border: round $primary; background: $surface;
         scrollbar-size: 0 0;
     }
-    #concept { width: 86; max-height: 90%; }
+    #concept { width: 86; max-width: 100%; max-height: 90%; }
     #concept-body { height: auto; max-height: 30; }
     .modal-question { margin-bottom: 1; }
     .modal-hint { color: $text-muted; }
