@@ -9,7 +9,13 @@ import unittest
 from typing import Dict, List, Set
 from unittest import mock
 
-from examshell import case_labels, exam_bank, exam_bank_r04, guides
+from examshell import (
+    case_labels,
+    exam_bank,
+    exam_bank_r04,
+    guides,
+    settings,
+)
 from examshell.grader import Failure
 
 GUIDE = """\
@@ -211,6 +217,44 @@ class GuideContentTests(unittest.TestCase):
             for key, rungs in g.hints.items():
                 self.assertIn(key, real, "%s [%s]" % (name, key))
                 self.assertEqual(len(rungs), 2, "%s [%s]" % (name, key))
+
+
+class SeenTests(unittest.TestCase):
+    """guides_seen in config.json: the first-open offer is asked once."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for name, value in (
+            ("DATA_DIR", tmp.name),
+            ("CONFIG_PATH", os.path.join(tmp.name, "config.json")),
+        ):
+            patcher = mock.patch.object(settings, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_mark_and_seen(self) -> None:
+        settings.update_config("rank", "04")
+        self.assertFalse(guides.seen_guide("py_cryptic_sorter"))
+        guides.mark_guide_seen("py_cryptic_sorter")
+        guides.mark_guide_seen("py_cryptic_sorter")
+        self.assertTrue(guides.seen_guide("py_cryptic_sorter"))
+        self.assertFalse(guides.seen_guide("py_inter"))
+        self.assertEqual(
+            settings.load_config(),
+            {"rank": "04", "guides_seen": ["py_cryptic_sorter"]},
+        )
+
+    def test_a_garbled_list_is_read_as_empty(self) -> None:
+        settings.save_config({"guides_seen": "py_cryptic_sorter"})
+        self.assertFalse(guides.seen_guide("py_cryptic_sorter"))
+        guides.mark_guide_seen("py_inter")
+        self.assertEqual(settings.load_config()["guides_seen"], ["py_inter"])
+
+    def test_has_guide(self) -> None:
+        self.assertTrue(guides.has_guide("py_cryptic_sorter"))
+        self.assertFalse(guides.has_guide("py_inter"))  # none written yet
+        self.assertFalse(guides.has_guide("ft_putstr"))  # not in scope
 
 
 if __name__ == "__main__":

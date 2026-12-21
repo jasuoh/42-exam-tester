@@ -47,7 +47,8 @@ def record(
     mode: str,
 ) -> None:
     """Append one grading event. `tool` is "py" or "c"; `mode` is
-    "exam" / "practice" / "train" / "grade" / "exam-complete"."""
+    "exam" / "practice" / "learn" / "train" / "drill" / "grade" /
+    "exam-complete"."""
     entry = {
         "ts": time.time(),
         "tool": tool,

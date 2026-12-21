@@ -26,7 +26,7 @@ import os
 import re
 from typing import Dict, FrozenSet, List, NamedTuple, Optional, Tuple
 
-from . import exam_bank, exam_bank_r04
+from . import exam_bank, exam_bank_r04, settings
 
 GUIDES_DIR = os.path.join(os.path.dirname(__file__), "guides")
 CONCEPTS_DIR = os.path.join(GUIDES_DIR, "concepts")
@@ -222,6 +222,35 @@ def load_concept(name: str) -> Optional[Concept]:
     """A concept page, or None when it has no file."""
     text = _read(os.path.join(CONCEPTS_DIR, name + ".txt"))
     return None if text is None else parse_concept(name, text)
+
+
+def has_guide(exercise: str) -> bool:
+    """An in-scope exercise with a guide file.  Only checks the file is
+    there: a broken one is caught where it is opened (open_guide())."""
+    return exercise in IN_SCOPE and os.path.isfile(
+        os.path.join(GUIDES_DIR, exercise + ".txt")
+    )
+
+
+def seen_guides() -> List[str]:
+    """The exercises whose guide was offered or opened on this device."""
+    seen = settings.load_config().get("guides_seen")
+    if not isinstance(seen, list):
+        return []
+    return [name for name in seen if isinstance(name, str)]
+
+
+def seen_guide(exercise: str) -> bool:
+    """Was the guide offered (or opened) on this device already?"""
+    return exercise in seen_guides()
+
+
+def mark_guide_seen(exercise: str) -> None:
+    """Remember the offer was made, so it is asked once.  Best-effort,
+    like every settings write: unwritable means asked again."""
+    seen = seen_guides()
+    if exercise not in seen:
+        settings.update_config("guides_seen", seen + [exercise])
 
 
 def predict_ok(expected: str, answer: str) -> bool:

@@ -364,6 +364,22 @@ class GradeExerciseHintTests(unittest.TestCase):
                 examshell.grade_exercise("py_inter", rng, cfg, mode="practice")
         hint.assert_called_once_with("a hint")
 
+    def test_learn_mode_grades_like_practice(self) -> None:
+        """Learn: the same hints as practice, recorded as "learn"."""
+        cfg = _cfg(self._rendu_with_wrong_solution(), fuzz=0, seed=0)
+        rng = random.Random(0)
+        with mock.patch.dict(
+            EXERCISES["py_inter"], {"hint": None}
+        ), mock.patch.object(hints, "diagnose", return_value="a hint"):
+            outcomes = [
+                shell_common.grade(
+                    examshell._SH, "py_inter", rng, cfg, mode="learn"
+                )
+                for _ in range(hints.STUCK_THRESHOLD)
+            ]
+        self.assertEqual(outcomes[-1].hint, "a hint")
+        self.assertEqual({e["mode"] for e in stats.load_all("py")}, {"learn"})
+
     def test_never_hints_during_exam_mode(self) -> None:
         cfg = _cfg(self._rendu_with_wrong_solution(), fuzz=0, seed=0)
         rng = random.Random(0)

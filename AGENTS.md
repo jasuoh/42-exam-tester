@@ -18,8 +18,9 @@ behaves like the real one, practice with full feedback, progress, settings.
   test** — no hints, no other failures. Don't add comfort to the exam.
 - **Comfort belongs in Practice** (hints, all failures with `d`, extra
   exercises, gaps).
-- **Keep it small.** Five menu entries (Exam · Practice · Progress ·
-  Switch exam · Quit), keys for the rest (`o` settings, `s` sync, `f`
+- **Keep it small.** Six menu entries (Learn · Exam · Practice ·
+  Progress · Switch exam · Quit; Learn only where guides exist, so C and
+  Rank 05 show five), keys for the rest (`o` settings, `s` sync, `f`
   feedback). Settings live in the app, not in the Makefile. Before adding
   a feature, menu entry, flag or make target, ask the maintainer.
 - **The Makefile is for installing and starting:** `make`, `install`,
