@@ -6,6 +6,7 @@ criterios:
   3. Terciario  : por número de vocales (ascendente)
   4. Las cadenas iguales conservan su orden original de entrada
      (ordenación estable).
+sorted() y .sort() están prohibidos: implementa tú mismo la ordenación.
 
     def cryptic_sorter(strings: list[str]) -> list[str]:
 

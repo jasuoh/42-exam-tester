@@ -147,6 +147,29 @@ class ExerciseEntriesTests(unittest.TestCase):
         src = inspect.getsource(bank_module)
         self.assertIn('_ex.setdefault("standard", False)', src)
 
+    def test_subject_states_every_import_free_ban(self) -> None:
+        # A banned import is already covered by "Allowed functions: None";
+        # a banned builtin or list/str method (sorted(), .sort()) is not,
+        # so a student only learns of it from the subject — it must be
+        # there, or grading fails them for a rule they were never shown.
+        import builtins
+
+        from examshell import exam_bank_r04, exam_bank_r05
+
+        banks = (EXERCISES, exam_bank_r04.EXERCISES, exam_bank_r05.EXERCISES)
+        for bank in banks:
+            for name, ex in bank.items():
+                body = ex["subject"].split("-" * 80, 1)[1]
+                for ban in ex.get("forbidden", ()):
+                    if not (
+                        hasattr(builtins, ban)
+                        or hasattr(list, ban)
+                        or hasattr(str, ban)
+                    ):
+                        continue
+                    with self.subTest(exercise=name, ban=ban):
+                        self.assertRegex(body, r"(?<![\w.])\.?%s\(\)" % ban)
+
     def test_indexes_are_sequential_from_one(self) -> None:
         entries = examshell.exercise_entries()
         self.assertEqual(

@@ -775,6 +775,7 @@ EXERCISES: Dict[str, Exercise] = {
           2. Secondary : ASCII order, letters compared case-insensitively
           3. Tertiary  : by number of vowels (ascending)
           4. Equal strings keep their original input order (stable).
+        sorted() and .sort() are forbidden — implement the ordering yourself.
 
             def cryptic_sorter(strings: list[str]) -> list[str]:
 
