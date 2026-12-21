@@ -341,8 +341,13 @@ class SeenTests(unittest.TestCase):
 
     def test_has_guide(self) -> None:
         self.assertTrue(guides.has_guide("py_cryptic_sorter"))
-        self.assertFalse(guides.has_guide("py_inter"))  # none written yet
         self.assertFalse(guides.has_guide("ft_putstr"))  # not in scope
+        # an in-scope exercise without a file: a folder with one guide
+        with tempfile.TemporaryDirectory() as tmp:
+            open(os.path.join(tmp, "py_inter.md"), "w").close()
+            with mock.patch.object(guides, "GUIDES_DIR", tmp):
+                self.assertTrue(guides.has_guide("py_inter"))
+                self.assertFalse(guides.has_guide("py_anagram"))
 
 
 if __name__ == "__main__":

@@ -320,6 +320,13 @@ class GradeExerciseHintTests(unittest.TestCase):
         data_patcher = mock.patch.object(stats, "DATA_DIR", self.tmpdir.name)
         data_patcher.start()
         self.addCleanup(data_patcher.stop)
+        # py_inter has a guide, whose ladder comes before the bank hint:
+        # these tests are about the bank hint, so no guide is found
+        guides_patcher = mock.patch.object(
+            guides, "GUIDES_DIR", self.tmpdir.name
+        )
+        guides_patcher.start()
+        self.addCleanup(guides_patcher.stop)
 
     def _rendu_with_wrong_solution(self) -> str:
         rendu = tempfile.TemporaryDirectory()

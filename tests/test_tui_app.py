@@ -113,6 +113,7 @@ class TuiAppTests(_Isolated, unittest.IsolatedAsyncioTestCase):
 
     async def test_menu_to_practice_and_grade(self) -> None:
         write_solution(self.rendu, "py_inter", GOOD_INTER)
+        guides.mark_guide_declined("py_inter")  # no first-open offer
         app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
         async with app.run_test(size=(120, 36)) as pilot:
             self.assertIsInstance(app.screen, tui_app.MenuScreen)
@@ -816,7 +817,9 @@ class TuiLearnTests(_Isolated, unittest.IsolatedAsyncioTestCase):
             await pilot.press("escape")
             app.pop_screen()
             await pilot.pause()
-            await self._pick(app, pilot, "py_inter")
+            with tempfile.TemporaryDirectory() as empty:
+                with mock.patch.object(guides, "GUIDES_DIR", empty):
+                    await self._pick(app, pilot, "py_inter")
             self.assertIsInstance(app.screen, tui_app.PracticeScreen)
         # yes, on a fresh device: the guide
         settings.save_config({})
@@ -886,7 +889,7 @@ class TuiLearnTests(_Isolated, unittest.IsolatedAsyncioTestCase):
             self.assertIs(app.screen, practice)
             self.assertEqual(practice.mode, "practice")
             await pilot.press("escape")
-            app.push_screen(tui_app.PracticeScreen("py_inter"))
+            app.push_screen(tui_app.PracticeScreen("py_vowel_counter"))
             await pilot.pause()
             await pilot.press("l")
             await pilot.pause()
