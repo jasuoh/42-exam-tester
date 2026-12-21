@@ -60,6 +60,7 @@ from textual.widgets.option_list import Option
 from textual.worker import WorkerFailed
 
 from .. import (
+    guides,
     layout,
     session_store,
     settings,
@@ -278,6 +279,30 @@ class HelpModal(ModalScreen[None]):
                 table.add_row(Text(key, style="dim"), "")
         with Vertical(classes="modal"):
             yield Static(table)
+            yield Static("esc to close", classes="modal-hint")
+
+
+class ConceptModal(ModalScreen[None]):
+    """`c` in a guide: one concept page, plain reading."""
+
+    BINDINGS = [
+        Binding("escape", "dismiss", "close"),
+        Binding("c", "dismiss", "close", show=False),
+        Binding("q", "dismiss", "close", show=False),
+    ]
+
+    def __init__(self, concept: guides.Concept) -> None:
+        super().__init__()
+        self.concept = concept
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="modal", id="concept"):
+            yield Static(
+                Text(self.concept.title, style="bold"),
+                classes="modal-question",
+            )
+            with VerticalScroll(id="concept-body"):
+                yield Copyable(Text("\n".join(self.concept.body)))
             yield Static("esc to close", classes="modal-hint")
 
 
@@ -873,6 +898,124 @@ class PracticeScreen(SplitScreen):
             self.app.switch_screen(screen)
 
 
+class GuideScreen(SplitScreen):
+    """Learn: the subject on top, a guide below — each step's question
+    first, its answer on space. Never part of the exam."""
+
+    BINDINGS = [
+        Binding("space", "advance", "reveal / next"),
+        Binding("b", "back", "back a step"),
+        Binding("c", "concept", "concept"),
+        Binding("escape", "practise", "practise"),
+    ]
+
+    def __init__(self, ex_name: str, guide: guides.Guide) -> None:
+        super().__init__()
+        self.start_ex, self.guide = ex_name, guide
+        self.index = 0
+        n = len(guide.steps)
+        self.revealed: List[bool] = [False] * n
+        self.answers: List[Optional[str]] = [None] * n
+
+    def on_mount(self) -> None:
+        self.show_exercise(self.start_ex)
+        status = Text(" LEARN ", style="bold reverse")
+        status.append("  guide for %s" % self.ex_name, style="dim")
+        self.query_one("#status", Static).update(status)
+        self.show_step()
+
+    def show_step(self) -> None:
+        i = self.index
+        self.set_results(
+            render.guide_step_view(
+                self.guide, i, self.revealed[i], self.answers[i]
+            ),
+            "guide",
+        )
+        self.query_one("#results-pane").border_subtitle = (
+            "space · b · c · esc to practise"
+        )
+
+    def action_advance(self) -> None:
+        i = self.index
+        if not self.revealed[i]:
+            if self.guide.steps[i].predict is not None:
+                self.app.push_screen(
+                    PromptModal("Your answer", ""),
+                    partial(self.after_predict, i),
+                )
+                return
+            self.revealed[i] = True
+        elif i + 1 < len(self.guide.steps):
+            self.index = i + 1
+        else:
+            self.notify("That was the last step. esc to practise.")
+            return
+        self.show_step()
+
+    def after_predict(self, i: int, answer: Optional[str]) -> None:
+        # esc (None) or an empty line: revealed, without a verdict
+        self.answers[i] = answer or None
+        self.revealed[i] = True
+        self.show_step()
+
+    def action_back(self) -> None:
+        if self.index > 0:
+            self.index -= 1
+            self.show_step()
+
+    def action_concept(self) -> None:
+        see = self.guide.steps[self.index].see
+        if not see:
+            self.notify("no concept page for this step")
+        elif len(see) == 1:
+            self.open_concept(see[0])
+        else:
+            choices = []
+            for name in see:
+                concept = self.load_concept(name)
+                if concept is not None:
+                    choices.append((name, concept.title))
+            if choices:  # each missing one has been named already
+                self.app.push_screen(
+                    ChoiceModal("Concept", choices), self.open_concept
+                )
+
+    def load_concept(self, name: str) -> Optional[guides.Concept]:
+        try:
+            concept = guides.load_concept(name)
+        except guides.GuideError as exc:
+            self.notify(str(exc), severity="warning")
+            return None
+        if concept is None:
+            self.notify("no concept page %r" % name, severity="warning")
+        return concept
+
+    def open_concept(self, name: Optional[str]) -> None:
+        concept = self.load_concept(name) if name else None
+        if concept is not None:
+            self.app.push_screen(ConceptModal(concept))
+
+    def action_practise(self) -> None:
+        screen = PracticeScreen(self.ex_name, mode="learn")
+        self.app.switch_screen(screen)
+
+
+def open_guide(app: ExamShellApp, ex_name: str) -> None:
+    """Open the exercise's guide; without one (none written, or the file
+    is broken) plain practice in learn mode, with a warning."""
+    try:
+        guide = guides.load_guide(ex_name)
+        problem = "no guide for %s" % ex_name
+    except guides.GuideError as exc:
+        guide, problem = None, "the guide is broken: %s" % exc
+    if guide is None:
+        app.notify(problem + " — practise without it", severity="warning")
+        app.push_screen(PracticeScreen(ex_name, mode="learn"))
+        return
+    app.push_screen(GuideScreen(ex_name, guide))
+
+
 class ExamScreen(SplitScreen):
     """The exam, driving one shell_common.ExamRun."""
 
@@ -1256,6 +1399,8 @@ class ExamShellApp(App[None]):
         border: round $primary; background: $surface;
         scrollbar-size: 0 0;
     }
+    #concept { width: 86; max-height: 90%; }
+    #concept-body { height: auto; max-height: 30; }
     .modal-question { margin-bottom: 1; }
     .modal-hint { color: $text-muted; }
     """

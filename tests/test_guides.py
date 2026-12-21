@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import os
 import re
+import tempfile
 import unittest
 from typing import Dict, List, Set
+from unittest import mock
 
 from examshell import case_labels, exam_bank, exam_bank_r04, guides
 from examshell.grader import Failure
@@ -97,6 +99,21 @@ class GuideTests(unittest.TestCase):
     def test_missing_file_is_none(self) -> None:
         self.assertIsNone(guides.load_guide("no_such_exercise_xyz"))
         self.assertIsNone(guides.load_concept("no-such-concept-xyz"))
+
+    def test_unreadable_file_is_a_guide_error(self) -> None:
+        # the screens catch only GuideError: a file that isn't UTF-8 or
+        # can't be read must fall back like a malformed one, not crash
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "py_x.txt")
+            with open(path, "wb") as fh:
+                fh.write(b"## step\n? \xff\xfe\n")
+            with mock.patch.object(guides, "GUIDES_DIR", tmp):
+                with self.assertRaisesRegex(guides.GuideError, "py_x.txt"):
+                    guides.load_guide("py_x")
+            os.mkdir(os.path.join(tmp, "py_dir.txt"))
+            with mock.patch.object(guides, "GUIDES_DIR", tmp):
+                with self.assertRaisesRegex(guides.GuideError, "py_dir"):
+                    guides.load_guide("py_dir")
 
 
 def _txt_files(folder: str) -> List[str]:

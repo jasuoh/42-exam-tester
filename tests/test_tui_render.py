@@ -17,6 +17,7 @@ try:
 except ImportError:  # pragma: no cover
     HAVE_RICH = False
 
+from examshell import guides
 from examshell.grader import Failure, Report
 from examshell.shell_common import Session
 
@@ -171,3 +172,48 @@ class ChartTests(unittest.TestCase):
 
         session = cast(Session, S())  # stepper() only reads .level
         self.assertEqual(render.stepper(session, 4).plain, "● ◉ ○ ○ ")
+
+
+@unittest.skipUnless(HAVE_RICH, "rich not installed")
+class GuideStepViewTests(unittest.TestCase):
+    GUIDE = (
+        "## First\n? Which rule decides?\nLength decides first.\n"
+        "    (2, 9) < (3, 0)\nsee: tuple-comparison\n\n"
+        "## Second\n? Smaller?\npredict: (3, 'b') < (3, 'a') = False\n"
+        "Tie on 3, then 'b' > 'a'.\n"
+    )
+
+    def _guide(self) -> guides.Guide:
+        return guides.parse_guide("py_x", self.GUIDE)
+
+    def test_step_hides_body_until_revealed(self) -> None:
+        hidden = text_of(render.guide_step_view(self._guide(), 0, False,
+                                                None))
+        self.assertIn("step 1 of 2", hidden)
+        self.assertIn("First", hidden)
+        self.assertIn("Which rule decides?", hidden)
+        self.assertNotIn("Length decides first.", hidden)
+        self.assertNotIn("tuple-comparison", hidden)
+        shown = text_of(render.guide_step_view(self._guide(), 0, True,
+                                               None))
+        self.assertIn("Length decides first.", shown)
+        self.assertIn("    (2, 9) < (3, 0)", shown)
+        self.assertIn("tuple-comparison", shown)
+
+    def test_predict_shows_verdict(self) -> None:
+        guide = self._guide()
+        asked = text_of(render.guide_step_view(guide, 1, False, None))
+        self.assertIn("(3, 'b') < (3, 'a')", asked)
+        self.assertNotIn("False", asked)
+        right = text_of(render.guide_step_view(guide, 1, True, " false "))
+        self.assertIn("✔", right)
+        self.assertIn("False", right)
+        wrong = text_of(render.guide_step_view(guide, 1, True, "True"))
+        self.assertIn("✖", wrong)
+        self.assertIn("True", wrong)
+        self.assertIn("expected False", wrong)
+        # cancelled: revealed without a verdict, the expected value shown
+        skipped = text_of(render.guide_step_view(guide, 1, True, None))
+        self.assertNotIn("✔", skipped)
+        self.assertNotIn("✖", skipped)
+        self.assertIn("False", skipped)

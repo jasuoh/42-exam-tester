@@ -17,6 +17,7 @@ from unittest import mock
 
 from examshell import examshell as py_shell
 from examshell import (
+    guides,
     layout,
     session_store,
     settings,
@@ -573,6 +574,107 @@ class TuiAppTests(_Isolated, unittest.IsolatedAsyncioTestCase):
             practice = app.screen
             assert isinstance(practice, tui_app.PracticeScreen)
             self.assertEqual(practice.mode, "train")
+
+
+@unittest.skipUnless(HAVE_TEXTUAL, "Textual not installed (optional)")
+class TuiGuideTests(_Isolated, unittest.IsolatedAsyncioTestCase):
+    """GuideScreen: the question first, the rest on space."""
+
+    def setUp(self) -> None:
+        self.isolate()
+
+    def _messages(self, app: Any) -> str:
+        return " ".join(str(n.message) for n in app._notifications)
+
+    async def test_space_walks_through_the_guide(self) -> None:
+        app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
+        async with app.run_test(size=(120, 40)) as pilot:
+            tui_app.open_guide(app, "py_cryptic_sorter")
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, tui_app.GuideScreen)
+            n = len(screen.guide.steps)
+            self.assertEqual((screen.index, screen.revealed[0]), (0, False))
+            await pilot.press("space")  # step 1: reveal
+            self.assertTrue(screen.revealed[0])
+            await pilot.press("space")  # step 2, a predict step
+            self.assertEqual(screen.index, 1)
+            await pilot.press("space")
+            self.assertIsInstance(app.screen, tui_app.PromptModal)
+            await pilot.press(*"false", "enter")
+            self.assertIs(app.screen, screen)
+            self.assertEqual(screen.answers[1], "false")
+            self.assertTrue(screen.revealed[1])
+            await pilot.press("space", "space")  # step 3, its predict
+            self.assertIsInstance(app.screen, tui_app.PromptModal)
+            await pilot.press("escape")  # no answer: revealed anyway
+            self.assertIs(app.screen, screen)
+            self.assertTrue(screen.revealed[2])
+            self.assertIsNone(screen.answers[2])
+            await pilot.press("b")
+            self.assertEqual(screen.index, 1)
+            while screen.index < n - 1 or not screen.revealed[n - 1]:
+                await pilot.press("space")
+                self.assertIs(app.screen, screen)
+            await pilot.press("space")  # past the last step: stays
+            self.assertEqual(screen.index, n - 1)
+            await pilot.press("escape")
+            await pilot.pause()
+            practice = app.screen
+            assert isinstance(practice, tui_app.PracticeScreen)
+            self.assertEqual(
+                (practice.ex_name, practice.mode),
+                ("py_cryptic_sorter", "learn"),
+            )
+
+    async def test_concept_opens_and_closes(self) -> None:
+        app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
+        async with app.run_test(size=(120, 40)) as pilot:
+            tui_app.open_guide(app, "py_cryptic_sorter")
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, tui_app.GuideScreen)
+            await pilot.press("c")  # step 1 has no see:
+            self.assertIs(app.screen, screen)
+            self.assertIn("no concept page for this step",
+                          self._messages(app))
+            await pilot.press("space", "space")  # step 2: tuple-comparison
+            await pilot.press("c")
+            modal = app.screen
+            assert isinstance(modal, tui_app.ConceptModal)
+            self.assertEqual(modal.concept.name, "tuple-comparison")
+            await pilot.press("escape")
+            self.assertIs(app.screen, screen)
+            # the last step names two pages: a chooser, then the page
+            screen.index = len(screen.guide.steps) - 1
+            self.assertGreater(len(screen.guide.steps[-1].see), 1)
+            await pilot.press("c")
+            self.assertIsInstance(app.screen, tui_app.ChoiceModal)
+            await pilot.press("enter")
+            await pilot.pause()
+            modal = app.screen
+            assert isinstance(modal, tui_app.ConceptModal)
+            self.assertEqual(modal.concept.name, screen.guide.steps[-1].see[0])
+            await pilot.press("escape")
+            self.assertIs(app.screen, screen)
+
+    async def test_broken_guide_falls_back(self) -> None:
+        app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
+        broken = guides.GuideError("py_cryptic_sorter.txt:3: oops")
+        async with app.run_test(size=(120, 40)) as pilot:
+            with mock.patch.object(guides, "load_guide", side_effect=broken):
+                tui_app.open_guide(app, "py_cryptic_sorter")
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, tui_app.PracticeScreen)
+            self.assertEqual(screen.mode, "learn")
+            self.assertIn("py_cryptic_sorter.txt:3", self._messages(app))
+            # no guide at all: the same fallback
+            await pilot.press("escape")
+            tui_app.open_guide(app, "py_inter")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, tui_app.PracticeScreen)
+            self.assertIn("no guide", self._messages(app))
 
 
 @unittest.skipUnless(HAVE_TEXTUAL, "Textual not installed (optional)")

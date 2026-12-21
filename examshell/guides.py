@@ -199,11 +199,17 @@ def parse_concept(name: str, text: str) -> Concept:
 
 
 def _read(path: str) -> Optional[str]:
+    """The file's text, None when it is missing.  Anything else that
+    goes wrong (not UTF-8, a folder, no permission) is a GuideError:
+    the screens catch only that and fall back to plain practice."""
     try:
         with open(path, encoding="utf-8") as fh:
             return fh.read()
     except FileNotFoundError:
         return None
+    except (OSError, UnicodeDecodeError) as exc:
+        raise GuideError("%s: unreadable (%s)"
+                         % (os.path.basename(path), exc)) from exc
 
 
 def load_guide(exercise: str) -> Optional[Guide]:

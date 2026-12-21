@@ -16,6 +16,7 @@ from typing import (
     Callable,
     Dict,
     List,
+    Optional,
     Sequence,
     Tuple,
 )
@@ -26,7 +27,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from .. import case_labels, ui
+from .. import case_labels, guides, ui
 from .._types import Event
 
 if TYPE_CHECKING:
@@ -211,6 +212,47 @@ def hint_view(hint: str) -> Panel:
 
 def waiting_view(message: str) -> Text:
     return Text(message, style="dim italic")
+
+
+# ── learn ────────────────────────────────────────────────────────────
+def guide_step_view(
+    guide: guides.Guide, index: int, revealed: bool, answer: Optional[str]
+) -> Group:
+    """One step of a guide: the question first; the body, the predicted
+    value and the `see:` pages only once revealed. `answer` is what the
+    student typed for the step's predict (None: not asked or skipped)."""
+    step = guide.steps[index]
+    lines: List[RenderableType] = [
+        Text("step %d of %d" % (index + 1, len(guide.steps)), style="dim"),
+        Text(step.title, style="bold"),
+        Text(""),
+        Text("\n".join(step.question)),
+    ]
+    if step.predict is not None:
+        expr, expected = step.predict
+        line = Text("predict  ", style="dim")
+        line.append(expr + " = ", style="bold")
+        if not revealed:
+            line.append("?", style="bold")
+        elif answer is None:
+            line.append(expected, style="bold")
+        elif guides.predict_ok(expected, answer):
+            line.append("✔ " + expected, style="bold " + OK)
+        else:
+            line.append("✖ " + answer, style="bold " + KO)
+            line.append("  expected " + expected)
+        lines += [Text(""), line]
+    if not revealed:
+        lines += [Text(""), Text("space to reveal", style="dim")]
+        return Group(*lines)
+    if step.body:
+        lines += [Text(""), Text("\n".join(step.body))]
+    if step.see:
+        lines += [
+            Text(""),
+            Text("see %s  ·  c opens it" % ", ".join(step.see), style="dim"),
+        ]
+    return Group(*lines)
 
 
 # ── exam ─────────────────────────────────────────────────────────────
