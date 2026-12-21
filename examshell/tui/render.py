@@ -16,17 +16,27 @@ from typing import (
     Callable,
     Dict,
     List,
+    Optional,
     Sequence,
     Tuple,
 )
 
 from rich import box
-from rich.console import Console, Group, RenderableType
+from rich.console import (
+    Console,
+    ConsoleOptions,
+    Group,
+    RenderableType,
+    RenderResult,
+)
+from rich.markdown import CodeBlock, Markdown
 from rich.panel import Panel
+from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
+from rich.theme import Theme
 
-from .. import case_labels, ui
+from .. import case_labels, guides, ui
 from .._types import Event
 
 if TYPE_CHECKING:
@@ -213,6 +223,96 @@ def waiting_view(message: str) -> Text:
     return Text(message, style="dim italic")
 
 
+# ── learn ────────────────────────────────────────────────────────────
+# rich's "ansi_dark" colours code with the terminal's own ANSI palette
+# and no background, like the rest of the app (Textual "ansi-dark"); a
+# pygments theme would paint its own colours and background.
+CODE_THEME = "ansi_dark"
+
+
+class _GuideCode(CodeBlock):
+    """A fenced block indented like a guide's code used to be, with no
+    blank padding row above and below: rich's own padding adds one to
+    the gap Markdown leaves between blocks anyway."""
+
+    def __rich_console__(
+        self, console: Console, options: ConsoleOptions
+    ) -> RenderResult:
+        yield Syntax(
+            str(self.text).rstrip(),
+            self.lexer_name,
+            theme=self.theme,
+            word_wrap=True,
+            padding=(0, 0, 0, 4),
+        )
+
+
+# rich's inline code is bold cyan on black: a black box on any terminal
+# whose background isn't black.  Same colour, the terminal's background.
+_INLINE_CODE = Theme({"markdown.code": "bold cyan"})
+
+
+class _GuideMarkdown(Markdown):
+    elements = dict(Markdown.elements, fence=_GuideCode,
+                    code_block=_GuideCode)
+
+    def __rich_console__(
+        self, console: Console, options: ConsoleOptions
+    ) -> RenderResult:
+        # the styles are looked up while rendering: the theme only has
+        # to be there until the last line is out
+        console.push_theme(_INLINE_CODE)
+        try:
+            yield from super().__rich_console__(console, options)
+        finally:
+            console.pop_theme()
+
+
+def markdown(lines: Sequence[str]) -> Markdown:
+    """A guide's or concept page's raw Markdown lines, rendered."""
+    return _GuideMarkdown("\n".join(lines), code_theme=CODE_THEME)
+
+
+def guide_step_view(
+    guide: guides.Guide, index: int, revealed: bool, answer: Optional[str]
+) -> Group:
+    """One step of a guide: the question first; the body, the predicted
+    value and the `see:` pages only once revealed. `answer` is what the
+    student typed for the step's predict (None: not asked or skipped)."""
+    step = guide.steps[index]
+    lines: List[RenderableType] = [
+        Text("step %d of %d" % (index + 1, len(guide.steps)), style="dim"),
+        Text(step.title, style="bold"),
+        Text(""),
+        markdown(step.question),
+    ]
+    if step.predict is not None:
+        expr, expected = step.predict
+        line = Text("predict  ", style="dim")
+        line.append(expr + " = ", style="bold")
+        if not revealed:
+            line.append("?", style="bold")
+        elif answer is None:
+            line.append(expected, style="bold")
+        elif guides.predict_ok(expected, answer):
+            line.append("✔ " + expected, style="bold " + OK)
+        else:
+            line.append("✖ " + answer, style="bold " + KO)
+            line.append("  expected " + expected)
+        lines += [Text(""), line]
+    if not revealed:
+        lines += [Text(""), Text("space to reveal", style="dim")]
+        return Group(*lines)
+    if step.body:
+        lines += [Text(""), markdown(step.body)]
+    if step.see:
+        lines += [
+            Text(""),
+            Text("see %s  ·  c opens it" % ", ".join(step.see), style="dim"),
+        ]
+    return Group(*lines)
+
+
 # ── exam ─────────────────────────────────────────────────────────────
 def stepper(session: Session, n_levels: int) -> Text:
     """● cleared · ◉ current · ○ ahead."""
@@ -384,8 +484,11 @@ def stats_overview(
     return Group(*blocks)
 
 
-def per_exercise_view(summary: Dict[str, Any]) -> RenderableType:
-    """Every exercise you've graded, by pass rate (worst first)."""
+def per_exercise_view(
+    summary: Dict[str, Any], guides_read: Sequence[str] = ()
+) -> RenderableType:
+    """Every exercise you've graded, by pass rate (worst first).  A dim
+    "guide read" marks the exercises whose Learn guide you opened."""
     if not summary["per_exercise"]:
         return Text(
             "no grading history yet — practice something first",
@@ -402,8 +505,11 @@ def per_exercise_view(summary: Dict[str, Any]) -> RenderableType:
     for name, row in rows:
         rate = row["passes"] / float(row["attempts"])
         style = OK if rate >= 0.8 else "yellow" if rate >= 0.4 else KO
+        label = Text(name)
+        if name in guides_read and guides.has_guide(name):
+            label.append("  guide read", style="dim")
         per.add_row(
-            name,
+            label,
             bar(row["passes"], row["attempts"], 16, style),
             "%d/%d" % (row["passes"], row["attempts"]),
         )

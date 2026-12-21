@@ -12,10 +12,11 @@ in `~/.examshell/` — or wherever `EXAMSHELL_HOME` points.
 you're practising for). It's made for a terminal next to your editor:
 subject on top, results below.
 
-<p align="center"><img src="img/tui-menu.svg" alt="The menu: Exam, Practice, Progress, Switch exam, Quit" width="720"></p>
+<p align="center"><img src="img/tui-menu.svg" alt="The menu: Learn, Exam, Practice, Progress, Switch exam, Quit" width="720"></p>
 
 | Menu | |
 |---|---|
+| **Learn** | beta · Python Rank 03 / 04 only — guided walkthroughs of the exam exercises, [below](#learn-beta) |
 | **Exam** | the real exam rules — see [below](#the-exam) |
 | **Practice** | any exercise, full feedback; tabs *Exam exercises* · *My gaps* · *Extra* (`tab` switches) |
 | **Progress** | readiness per level and your history; `p` practises your gaps |
@@ -27,6 +28,8 @@ subject on top, results below.
 | `e` | practice · exam | open your solution: VS Code if its `code` command is installed, else `$VISUAL` / `$EDITOR` in the terminal; writes a stub first if there's no file |
 | `t` | practice · exam | write a stub (never overwrites) |
 | `d` | practice | every detail of the last grade, and back |
+| `l` | practice | open the Learn guide of this exercise (Python Rank 03 / 04) |
+| `space` · `b` · `c` | guide | reveal the answer · back a step · concept page |
 | `n` | practice | next exercise of *My gaps* |
 | `f` | menu · practice | report an exercise that differs from your real exam |
 | `o` | menu | settings |
@@ -79,6 +82,21 @@ line-based menu with the same exam and practice.
 - **Time limit:** set it in Settings (`o`); when it runs out the exam ends
   with *TIME'S UP*.
 
+## Learn (beta)
+
+Guided walkthroughs for the Rank 03 and 04 exam exercises — Python only,
+not C or Rank 05. A guide breaks an exercise into steps: each shows a
+question first, `space` reveals the answer, `b` goes back, `c` opens a
+concept page for an idea it uses, and some steps ask you to predict a
+result before showing it. Guides explain the concepts on other data; they
+never contain the solution. The first time you open an exercise in Practice
+the app offers its guide once; `l` opens it any time. Progress marks the
+guides you've read.
+
+In Practice, My gaps, drill and Learn a hint follows the 2nd failed attempt
+in a row — where it fails — and a second one from the 3rd — which idea it
+touches. None of this exists in the exam.
+
 ## Practice
 
 <p align="center"><img src="img/tui-practice.svg" alt="Practice: the first three failing tests, one line each" width="720"></p>
@@ -88,8 +106,10 @@ line-based menu with the same exam and practice.
   `d` shows them all with full values.
 - **Edge-case labels** describe the input (`empty string`, `tabs`,
   `repeated spaces`, `INT_MIN`, `no arguments` …), never guess at your bug.
-- **Stuck?** Fail the same exercise three times in a row and the result
-  ends with a one-line hint — a push, never the answer. Never in the exam.
+- **Stuck?** On Python Rank 03 / 04 a Learn hint comes after the 2nd and 3rd
+  fail in a row (see [Learn](#learn-beta)); elsewhere, fail the same
+  exercise three times in a row and the result ends with a one-line hint —
+  a push, never the answer. Never in the exam.
 - **My gaps:** up to five exercises from your history — weak spots first
   (at most half), then never tried, then what you passed longest ago.
   Only exercises the exam can draw.
@@ -101,8 +121,9 @@ line-based menu with the same exam and practice.
 <p align="center"><img src="img/tui-progress.svg" alt="Progress: readiness per level and practice history" width="720"></p>
 
 Every exercise the exam can draw, level by level: passed at least once,
-tried but never passed, never tried. Below it: attempts, pass rate, streak,
-the last four weeks and your exam times. A pass in the exam, in practice or
+tried but never passed, never tried. Exercises whose Learn guide you've
+opened say "guide read". Below it: attempts, pass rate, streak, the last
+four weeks and your exam times. A pass in the exam, in practice or
 via `--grade` all count. All of it comes from `stats.jsonl`, which never
 leaves your machine (unless you sync it).
 

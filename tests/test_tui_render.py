@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import unittest
+from unittest import mock
 from typing import Any, cast
 
 try:
@@ -17,6 +18,7 @@ try:
 except ImportError:  # pragma: no cover
     HAVE_RICH = False
 
+from examshell import guides
 from examshell.grader import Failure, Report
 from examshell.shell_common import Session
 
@@ -165,9 +167,94 @@ class ChartTests(unittest.TestCase):
         empty = render.per_exercise_view({"per_exercise": {}})
         self.assertIn("no grading history", text_of(empty))
 
+    def test_progress_marks_guide_read(self) -> None:
+        summary = {
+            "per_exercise": {
+                "py_a": {"passes": 1, "attempts": 2},
+                "py_b": {"passes": 1, "attempts": 2},
+                "py_c": {"passes": 1, "attempts": 2},
+            }
+        }
+        with mock.patch.object(
+            guides, "has_guide", lambda name: name != "py_c"
+        ):
+            out = text_of(
+                render.per_exercise_view(summary, ["py_a", "py_c"])
+            )
+        lines = {ln.split()[0]: ln for ln in out.splitlines() if ln.strip()}
+        self.assertIn("guide read", lines["py_a"])
+        self.assertNotIn("guide read", lines["py_b"])  # not read
+        self.assertNotIn("guide read", lines["py_c"])  # no guide exists
+
     def test_stepper(self) -> None:
         class S(object):
             level = 2
 
         session = cast(Session, S())  # stepper() only reads .level
         self.assertEqual(render.stepper(session, 4).plain, "● ◉ ○ ○ ")
+
+
+@unittest.skipUnless(HAVE_RICH, "rich not installed")
+class GuideStepViewTests(unittest.TestCase):
+    GUIDE = (
+        "## First\n? Which rule decides, `a < b`?\nLength decides first.\n"
+        "\n```python\nx = (2, 9) < (3, 0)\n```\n\n**n * n** steps\n"
+        "see: tuple-comparison\n\n"
+        "## Second\n? Smaller?\npredict: (3, 'b') < (3, 'a') = False\n"
+        "Tie on 3, then 'b' > 'a'.\n"
+    )
+
+    def _guide(self) -> guides.Guide:
+        return guides.parse_guide("py_x", self.GUIDE)
+
+    def test_step_hides_body_until_revealed(self) -> None:
+        hidden = text_of(render.guide_step_view(self._guide(), 0, False,
+                                                None))
+        self.assertIn("step 1 of 2", hidden)
+        self.assertIn("First", hidden)
+        self.assertIn("Which rule decides, a < b?", hidden)
+        self.assertNotIn("Length decides first.", hidden)
+        self.assertNotIn("tuple-comparison", hidden)
+        shown = text_of(render.guide_step_view(self._guide(), 0, True,
+                                               None))
+        self.assertIn("Length decides first.", shown)
+        # Markdown: a code block without its fence, bold without stars
+        self.assertIn("x = (2, 9) < (3, 0)", shown)
+        self.assertNotIn("```", shown)
+        self.assertIn("n * n steps", shown)
+        self.assertNotIn("**", shown)
+        self.assertIn("tuple-comparison", shown)
+
+    def test_inline_code_has_no_background(self) -> None:
+        # the terminal's own colours: no black box behind `name`, also
+        # once Copyable has flattened the Markdown to Text
+        console = Console(width=60, file=io.StringIO())
+        flat = render.to_text(render.markdown(["use `xs` here"]), 60,
+                              console)
+        spans = [s for s in flat.spans
+                 if flat.plain[s.start:s.end] == "xs"]
+        self.assertTrue(spans)
+        for span in spans:
+            style = console.get_style(span.style)
+            self.assertIsNone(style.bgcolor)
+            self.assertTrue(style.bold)
+        # the console's own theme is left as it was
+        self.assertIsNotNone(console.get_style("markdown.code").bgcolor)
+
+    def test_predict_shows_verdict(self) -> None:
+        guide = self._guide()
+        asked = text_of(render.guide_step_view(guide, 1, False, None))
+        self.assertIn("(3, 'b') < (3, 'a')", asked)
+        self.assertNotIn("False", asked)
+        right = text_of(render.guide_step_view(guide, 1, True, " false "))
+        self.assertIn("✔", right)
+        self.assertIn("False", right)
+        wrong = text_of(render.guide_step_view(guide, 1, True, "True"))
+        self.assertIn("✖", wrong)
+        self.assertIn("True", wrong)
+        self.assertIn("expected False", wrong)
+        # cancelled: revealed without a verdict, the expected value shown
+        skipped = text_of(render.guide_step_view(guide, 1, True, None))
+        self.assertNotIn("✔", skipped)
+        self.assertNotIn("✖", skipped)
+        self.assertIn("False", skipped)

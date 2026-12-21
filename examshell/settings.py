@@ -59,6 +59,9 @@ PERSISTABLE_KEYS = (
     # "c")
     "rank",
     "tester",
+    # guides opened / offers declined, per exercise (examshell/guides.py)
+    "guides_seen",
+    "guides_declined",
 )
 
 

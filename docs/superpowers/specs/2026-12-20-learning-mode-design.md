@@ -70,15 +70,15 @@ summarised in the conversation of 2026-12-20.
 ### Files
 
 ```
-examshell/guides/<exercise>.txt          one per exercise in scope
-examshell/guides/concepts/<concept>.txt  shared concept pages
+examshell/guides/<exercise>.md           one per exercise in scope
+examshell/guides/concepts/<concept>.md   shared concept pages
 ```
 
 Packaged like the subjects (`pyproject.toml` package-data).
 
-### Guide format (plain text)
+### Guide format (Markdown)
 
-```
+````
 concepts: tuple-comparison, stable-sort, sorting-by-hand
 
 ## What does it really ask?
@@ -90,7 +90,9 @@ equal after all three — then input order decides.
 ## One comparison instead of three
 ? Do you need three separate checks?
 Python compares tuples left to right:
-    (3, "cat") < (3, "dog")    -> True
+```
+(3, "cat") < (3, "dog")    -> True
+```
 predict: (3, "b") < (3, "a")  = False
 
 ## Is the third key needed?
@@ -104,8 +106,11 @@ see: sorting-by-hand
 empty list: 1: ... | 2: ...
 only differs in case: 1: ... | 2: ...
 default: 1: ... | 2: ...
-```
+````
 
+- Guides and concept pages are Markdown (`.md`, 2026-12-21): code and
+  traces go in fenced blocks, kept verbatim and never read as
+  directives; the app renders questions, bodies and concept pages.
 - `## <title>` starts a step; the title is its subgoal label.
 - Lines starting `? ` are the question, shown first; the rest is revealed
   on space.

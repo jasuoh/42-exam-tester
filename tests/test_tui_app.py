@@ -17,6 +17,7 @@ from unittest import mock
 
 from examshell import examshell as py_shell
 from examshell import (
+    guides,
     layout,
     session_store,
     settings,
@@ -100,6 +101,11 @@ class _Isolated(_Base):
         self.addCleanup(no_clipboard.stop)
 
 
+def _menu_ids(app: Any) -> List[Optional[str]]:
+    menu = app.screen.query_one("#menu", OptionList)
+    return [menu.get_option_at_index(i).id for i in range(menu.option_count)]
+
+
 @unittest.skipUnless(HAVE_TEXTUAL, "Textual not installed (optional)")
 class TuiAppTests(_Isolated, unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
@@ -107,10 +113,11 @@ class TuiAppTests(_Isolated, unittest.IsolatedAsyncioTestCase):
 
     async def test_menu_to_practice_and_grade(self) -> None:
         write_solution(self.rendu, "py_inter", GOOD_INTER)
+        guides.mark_guide_declined("py_inter")  # no first-open offer
         app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
         async with app.run_test(size=(120, 36)) as pilot:
             self.assertIsInstance(app.screen, tui_app.MenuScreen)
-            await pilot.press("down", "enter")  # Practice
+            await pilot.press("down", "down", "enter")  # Practice
             self.assertIsInstance(app.screen, tui_app.PickerScreen)
             await pilot.press("slash", *"py_inter", "enter", "enter")
             screen = app.screen
@@ -366,7 +373,7 @@ class TuiAppTests(_Isolated, unittest.IsolatedAsyncioTestCase):
     async def test_picker_preview_follows_the_cursor(self) -> None:
         app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
         async with app.run_test(size=(140, 36)) as pilot:
-            await pilot.press("down", "enter")  # Practice
+            await pilot.press("down", "down", "enter")  # Practice
             picker = app.screen
             await pilot.press("down", "down")
             await pilot.pause()
@@ -511,17 +518,31 @@ class TuiAppTests(_Isolated, unittest.IsolatedAsyncioTestCase):
                 )
                 app.screen.clear_selection()
 
-    async def test_menu_has_the_five_entries(self) -> None:
+    async def test_learn_is_first_menu_entry(self) -> None:
         app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
         async with app.run_test(size=(120, 36)):
-            menu = app.screen.query_one("#menu", OptionList)
             self.assertEqual(
-                [
-                    menu.get_option_at_index(i).id
-                    for i in range(menu.option_count)
-                ],
-                ["exam", "practice", "progress", "switch", "quit"],
+                _menu_ids(app),
+                ["learn", "exam", "practice", "progress", "switch", "quit"],
             )
+
+    async def test_no_learn_entry_for_c(self) -> None:
+        from c_exam import examshell as c_shell
+
+        self.addCleanup(py_shell.use_rank, "03")
+        five = ["exam", "practice", "progress", "switch", "quit"]
+        app = tui_app.ExamShellApp(
+            c_shell, c_shell.default_config(no_update_check=True)
+        )
+        async with app.run_test(size=(120, 36)) as pilot:
+            await pilot.pause()
+            self.assertEqual(_menu_ids(app), five)
+            app.switch_exam("py05")  # no guides for Rank 05 either
+            await pilot.pause()
+            self.assertEqual(_menu_ids(app), five)
+            app.switch_exam("py04")
+            await pilot.pause()
+            self.assertEqual(_menu_ids(app)[0], "learn")
 
     async def test_progress_screen_leads_to_the_gaps(self) -> None:
         app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
@@ -535,8 +556,12 @@ class TuiAppTests(_Isolated, unittest.IsolatedAsyncioTestCase):
             assert isinstance(picker, tui_app.PickerScreen)
             self.assertEqual(picker.pool, "gaps")
             # nothing tried yet: the gaps are the first exam exercises,
-            # and picking one starts a drill through all of them
+            # and picking one starts a drill through all of them — the
+            # first one has a guide, offered once, here declined
             await pilot.press("enter")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, tui_app.ConfirmModal)
+            await pilot.press("n")
             await pilot.pause()
             drill = app.screen
             assert isinstance(drill, tui_app.PracticeScreen)
@@ -573,6 +598,309 @@ class TuiAppTests(_Isolated, unittest.IsolatedAsyncioTestCase):
             practice = app.screen
             assert isinstance(practice, tui_app.PracticeScreen)
             self.assertEqual(practice.mode, "train")
+
+
+@unittest.skipUnless(HAVE_TEXTUAL, "Textual not installed (optional)")
+class TuiGuideTests(_Isolated, unittest.IsolatedAsyncioTestCase):
+    """GuideScreen: the question first, the rest on space."""
+
+    def setUp(self) -> None:
+        self.isolate()
+
+    def _messages(self, app: Any) -> str:
+        return " ".join(str(n.message) for n in app._notifications)
+
+    async def test_space_walks_through_the_guide(self) -> None:
+        app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
+        async with app.run_test(size=(120, 40)) as pilot:
+            tui_app.open_guide(app, "py_cryptic_sorter")
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, tui_app.GuideScreen)
+            n = len(screen.guide.steps)
+            self.assertEqual((screen.index, screen.revealed[0]), (0, False))
+            await pilot.press("space")  # step 1: reveal
+            self.assertTrue(screen.revealed[0])
+            await pilot.press("space")  # step 2, a predict step
+            self.assertEqual(screen.index, 1)
+            await pilot.press("space")
+            self.assertIsInstance(app.screen, tui_app.PromptModal)
+            await pilot.press(*"false", "enter")
+            self.assertIs(app.screen, screen)
+            self.assertEqual(screen.answers[1], "false")
+            self.assertTrue(screen.revealed[1])
+            await pilot.press("space", "space")  # step 3, its predict
+            self.assertIsInstance(app.screen, tui_app.PromptModal)
+            await pilot.press("escape")  # no answer: revealed anyway
+            self.assertIs(app.screen, screen)
+            self.assertTrue(screen.revealed[2])
+            self.assertIsNone(screen.answers[2])
+            await pilot.press("b")
+            self.assertEqual(screen.index, 1)
+            while screen.index < n - 1 or not screen.revealed[n - 1]:
+                await pilot.press("space")
+                self.assertIs(app.screen, screen)
+            await pilot.press("space")  # past the last step: stays
+            self.assertEqual(screen.index, n - 1)
+            await pilot.press("escape")
+            await pilot.pause()
+            practice = app.screen
+            assert isinstance(practice, tui_app.PracticeScreen)
+            self.assertEqual(
+                (practice.ex_name, practice.mode),
+                ("py_cryptic_sorter", "learn"),
+            )
+
+    async def test_concept_opens_and_closes(self) -> None:
+        app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
+        async with app.run_test(size=(120, 40)) as pilot:
+            tui_app.open_guide(app, "py_cryptic_sorter")
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, tui_app.GuideScreen)
+            await pilot.press("c")  # step 1 has no see:
+            self.assertIs(app.screen, screen)
+            self.assertIn("no concept page for this step",
+                          self._messages(app))
+            await pilot.press("space", "space")  # step 2: tuple-comparison
+            await pilot.press("c")
+            modal = app.screen
+            assert isinstance(modal, tui_app.ConceptModal)
+            self.assertEqual(modal.concept.name, "tuple-comparison")
+            await pilot.press("escape")
+            self.assertIs(app.screen, screen)
+            # the last step names two pages: a chooser, then the page
+            screen.index = len(screen.guide.steps) - 1
+            self.assertGreater(len(screen.guide.steps[-1].see), 1)
+            with mock.patch.object(
+                guides, "load_concept", wraps=guides.load_concept
+            ) as load:
+                await pilot.press("c")
+                self.assertIsInstance(app.screen, tui_app.ChoiceModal)
+                await pilot.press("enter")
+                await pilot.pause()
+            # read once each for the chooser, not again on the pick
+            self.assertEqual(load.call_count, len(screen.guide.steps[-1].see))
+            modal = app.screen
+            assert isinstance(modal, tui_app.ConceptModal)
+            self.assertEqual(modal.concept.name, screen.guide.steps[-1].see[0])
+            await pilot.press("escape")
+            self.assertIs(app.screen, screen)
+
+    async def test_a_blank_answer_reveals_without_a_verdict(self) -> None:
+        app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
+        async with app.run_test(size=(120, 40)) as pilot:
+            tui_app.open_guide(app, "py_cryptic_sorter")
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, tui_app.GuideScreen)
+            await pilot.press("space", "space", "space")  # step 2 predict
+            self.assertIsInstance(app.screen, tui_app.PromptModal)
+            await pilot.press("space", "space", "enter")
+            self.assertIs(app.screen, screen)
+            self.assertTrue(screen.revealed[1])
+            self.assertIsNone(screen.answers[1])
+
+    async def test_concept_fits_80_columns(self) -> None:
+        app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
+        async with app.run_test(size=(80, 40)) as pilot:
+            tui_app.open_guide(app, "py_cryptic_sorter")
+            await pilot.pause()
+            await pilot.press("space", "space", "c")  # tuple-comparison
+            await pilot.pause()
+            modal = app.screen
+            assert isinstance(modal, tui_app.ConceptModal)
+            box = modal.query_one("#concept").region
+            self.assertGreaterEqual(box.x, 0)
+            self.assertLessEqual(box.right, 80)
+            # the Markdown is rendered: a code block, no fence markers
+            body = str(modal.query_one(tui_app.Copyable).render())
+            self.assertIn('("b", 1) < ("a", 9)', body)
+            self.assertNotIn("```", body)
+            self.assertNotIn("`<`", body)
+            for line in body.splitlines():
+                self.assertLessEqual(len(line.rstrip()), 80, line)
+
+    async def test_broken_guide_falls_back(self) -> None:
+        app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
+        broken = guides.GuideError("py_cryptic_sorter.md:3: oops")
+        async with app.run_test(size=(120, 40)) as pilot:
+            with mock.patch.object(guides, "load_guide", side_effect=broken):
+                tui_app.open_guide(app, "py_cryptic_sorter")
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, tui_app.PracticeScreen)
+            self.assertEqual(screen.mode, "learn")
+            self.assertIn("py_cryptic_sorter.md:3", self._messages(app))
+            # no guide at all: the same fallback
+            await pilot.press("escape")
+            with mock.patch.object(guides, "load_guide", return_value=None):
+                tui_app.open_guide(app, "py_cryptic_sorter")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, tui_app.PracticeScreen)
+            self.assertIn("no guide", self._messages(app))
+
+
+@unittest.skipUnless(HAVE_TEXTUAL, "Textual not installed (optional)")
+class TuiLearnTests(_Isolated, unittest.IsolatedAsyncioTestCase):
+    """Learn in the menu, the offer on first open, `l` in Practice."""
+
+    def setUp(self) -> None:
+        self.isolate()
+
+    def _messages(self, app: Any) -> str:
+        return " ".join(str(n.message) for n in app._notifications)
+
+    async def _pick(self, app: Any, pilot: Any, name: str) -> None:
+        """Practice → the exam pool → `name` → enter."""
+        app.push_screen(tui_app.PickerScreen())
+        await pilot.pause()
+        await pilot.press("slash", *name, "enter", "enter")
+        await pilot.pause()
+
+    async def test_learn_lists_only_guided_exercises(self) -> None:
+        guided = sorted(
+            n
+            for n in guides.IN_SCOPE & set(py_shell.ALL_EXERCISES)
+            if guides.has_guide(n)
+        )
+        self.assertTrue(guided)
+        app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
+        async with app.run_test(size=(120, 36)) as pilot:
+            await pilot.press("enter")  # Learn, highlighted first
+            await pilot.pause()
+            learn = app.screen
+            assert isinstance(learn, tui_app.LearnScreen)
+            self.assertEqual(sorted(e[2] for e in learn.entries), guided)
+            levels = [e[1] for e in learn.entries]
+            self.assertEqual(levels, sorted(levels))  # level order
+            table: DataTable[str] = learn.query_one("#table", DataTable)
+            self.assertNotIn("guide read", str(table.get_row_at(0)))
+            first = learn.entries[0][2]  # the top row: lowest level
+            await pilot.press("enter")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, tui_app.GuideScreen)
+            self.assertTrue(guides.seen_guide(first))
+            await pilot.press("escape")  # → practice, in learn mode
+            await pilot.pause()
+            practice = app.screen
+            assert isinstance(practice, tui_app.PracticeScreen)
+            self.assertEqual(practice.mode, "learn")
+            await pilot.press("escape")
+            await pilot.pause()
+            self.assertIs(app.screen, learn)
+            self.assertIn("guide read", str(table.get_row_at(0)))
+
+    async def test_offer_is_asked_once(self) -> None:
+        app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
+        async with app.run_test(size=(120, 36)) as pilot:
+            await self._pick(app, pilot, "py_cryptic_sorter")
+            modal = app.screen
+            assert isinstance(modal, tui_app.ConfirmModal)
+            self.assertEqual(
+                modal.question, "Walk through what this exercise wants first?"
+            )
+            await pilot.press("n")  # no: plain practice, and remembered
+            await pilot.pause()
+            practice = app.screen
+            assert isinstance(practice, tui_app.PracticeScreen)
+            self.assertEqual(practice.mode, "practice")
+            self.assertFalse(guides.seen_guide("py_cryptic_sorter"))
+            self.assertTrue(guides.offered("py_cryptic_sorter"))
+            # Progress marks guides_seen only: a no leaves no "guide read"
+            self.assertEqual(guides.seen_guides(), [])
+            await pilot.press("escape")
+            await pilot.pause()
+            await pilot.press("enter")  # the same row again: no question
+            await pilot.pause()
+            self.assertIsInstance(app.screen, tui_app.PracticeScreen)
+            # an exercise without a guide is never asked about
+            await pilot.press("escape")
+            app.pop_screen()
+            await pilot.pause()
+            with tempfile.TemporaryDirectory() as empty:
+                with mock.patch.object(guides, "GUIDES_DIR", empty):
+                    await self._pick(app, pilot, "py_inter")
+            self.assertIsInstance(app.screen, tui_app.PracticeScreen)
+        # yes, on a fresh device: the guide
+        settings.save_config({})
+        app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
+        async with app.run_test(size=(120, 36)) as pilot:
+            await self._pick(app, pilot, "py_cryptic_sorter")
+            await pilot.press("y")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, tui_app.GuideScreen)
+            self.assertTrue(guides.seen_guide("py_cryptic_sorter"))
+            await pilot.press("escape")  # back to the practice it offered
+            await pilot.pause()
+            practice = app.screen
+            assert isinstance(practice, tui_app.PracticeScreen)
+            self.assertEqual(practice.mode, "practice")
+            await pilot.press("escape")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, tui_app.PickerScreen)
+
+    async def test_yes_from_my_gaps_keeps_the_drill(self) -> None:
+        app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
+        async with app.run_test(size=(120, 36)) as pilot:
+            app.push_screen(tui_app.PickerScreen("gaps"))
+            await pilot.pause()
+            await pilot.press("enter")  # the first gap has a guide
+            await pilot.pause()
+            self.assertIsInstance(app.screen, tui_app.ConfirmModal)
+            await pilot.press("y")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, tui_app.GuideScreen)
+            await pilot.press("escape")
+            await pilot.pause()
+            drill = app.screen
+            assert isinstance(drill, tui_app.PracticeScreen)
+            self.assertEqual(drill.mode, "drill")
+            self.assertEqual(len(drill.queue or []), shell_common.DRILL_SIZE)
+
+    async def test_exam_never_offers_a_guide(self) -> None:
+        # every exercise "has" a guide: whatever the exam draws
+        app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
+        with mock.patch.object(guides, "has_guide", return_value=True):
+            async with app.run_test(size=(120, 36)) as pilot:
+                app.push_screen(tui_app.ExamScreen())
+                await pilot.pause()
+                await pilot.press(*"alice", "enter")
+                await pilot.pause()
+                exam = app.screen
+                self.assertIsInstance(exam, tui_app.ExamScreen)
+                await pilot.press("l")
+                await pilot.pause()
+                self.assertIs(app.screen, exam)
+        self.assertNotIn("guides_seen", settings.load_config())
+
+    async def test_l_reopens_the_guide(self) -> None:
+        app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
+        async with app.run_test(size=(120, 36)) as pilot:
+            practice = tui_app.PracticeScreen("py_cryptic_sorter")
+            app.push_screen(practice)
+            await pilot.pause()
+            await pilot.press("l")
+            await pilot.pause()
+            guide = app.screen
+            assert isinstance(guide, tui_app.GuideScreen)
+            self.assertEqual(guide.ex_name, "py_cryptic_sorter")
+            await pilot.press("escape")  # back to the same practice
+            await pilot.pause()
+            self.assertIs(app.screen, practice)
+            self.assertEqual(practice.mode, "practice")
+            await pilot.press("escape")
+            app.push_screen(tui_app.PracticeScreen("py_vowel_counter"))
+            await pilot.pause()
+            await pilot.press("l")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, tui_app.PracticeScreen)
+            self.assertIn(
+                "no guide for this exercise yet", self._messages(app)
+            )
+        keys = [key for key, _text in tui_app.HelpModal.KEYS]
+        for key in ("space", "b", "c", "l"):
+            self.assertIn(key, keys)
 
 
 @unittest.skipUnless(HAVE_TEXTUAL, "Textual not installed (optional)")

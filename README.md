@@ -58,11 +58,18 @@ until it passes. Quit any time — the next start offers to resume.
   <img src="docs/img/tui-exam.svg" alt="The exam: level 1 of 4, a FAILURE with the first failing test as a trace" width="760">
 </p>
 
+**Learn** (beta) — guided walkthroughs for the Rank 03 and 04 exam exercises,
+Python only. Each step asks a question first; `space` reveals the answer, `b`
+goes back, `c` opens a concept page, and some steps ask you to predict a
+result. `l` in Practice opens the guide of the exercise you're on. In Practice,
+hints appear after the 2nd and 3rd failed attempt in a row. Nothing of it
+exists in the exam.
+
 **Practice** — any exercise, full feedback. Three tabs: the exercises the
 exam can draw, **My gaps** (what you failed, never tried or passed longest
 ago) and **Extra** (LeetCode-style training, never in the exam). The first
 three failing tests show up one line each; `d` shows everything. After a few
-fails in a row you get a hint.
+fails in a row you get a hint (see Learn).
 
 **Progress** — every exercise the exam can draw, level by level: passed,
 failed, never tried. `p` practises your gaps.
@@ -76,6 +83,8 @@ next time.
 | `e` | exam · practice | open your solution in VS Code (or `$EDITOR`) — a stub first if there's none |
 | `t` | exam · practice | write a stub |
 | `d` | practice | all the details of the last grade |
+| `l` | practice | the Learn guide of this exercise (beta, Python Rank 03 / 04) |
+| `space` · `b` · `c` | guide | reveal the answer · back a step · concept page |
 | `f` | menu · practice | report an exercise that differs from your real exam |
 | `o` | menu | settings: exam time limit, time per test, C compiler, sync |
 | `s` | menu | sync with your other device |

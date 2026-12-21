@@ -60,6 +60,7 @@ from textual.widgets.option_list import Option
 from textual.worker import WorkerFailed
 
 from .. import (
+    guides,
     layout,
     session_store,
     settings,
@@ -127,6 +128,9 @@ SESSION_TOGGLES = (
     ("valgrind", "Valgrind", "check for leaks and memory errors (warns)"),
     ("strict_valgrind", "Strict valgrind", "a leak or memory error fails"),
 )
+# asked once per exercise, the first time it is opened from Practice
+GUIDE_OFFER = "Walk through what this exercise wants first?"
+
 # what the palette still offers while an exam runs: nothing that changes
 # grading or the exam, which stays like the real one
 EXAM_SAFE_SETTINGS = ("auto_sync",)
@@ -255,6 +259,12 @@ class HelpModal(ModalScreen[None]):
         ("d", "all the details of the last grade"),
         ("n", "next exercise of My gaps"),
         ("f", "feedback on this exercise"),
+        ("l", "the exercise's guide, when it has one"),
+        ("Guide (Learn)", ""),
+        ("space", "reveal the answer, then the next step"),
+        ("b", "back a step"),
+        ("c", "the concept page of this step"),
+        ("esc", "practise the exercise"),
         ("Exercise list", ""),
         ("tab", "next tab: Exam exercises · My gaps · Extra"),
         ("/", "filter by name"),
@@ -276,8 +286,34 @@ class HelpModal(ModalScreen[None]):
             else:
                 table.add_row("", "")
                 table.add_row(Text(key, style="dim"), "")
+        # more keys than a small terminal has rows: the list scrolls
         with Vertical(classes="modal"):
-            yield Static(table)
+            with VerticalScroll(id="help-body"):
+                yield Static(table)
+            yield Static("esc to close", classes="modal-hint")
+
+
+class ConceptModal(ModalScreen[None]):
+    """`c` in a guide: one concept page, its Markdown rendered."""
+
+    BINDINGS = [
+        Binding("escape", "dismiss", "close"),
+        Binding("c", "dismiss", "close", show=False),
+        Binding("q", "dismiss", "close", show=False),
+    ]
+
+    def __init__(self, concept: guides.Concept) -> None:
+        super().__init__()
+        self.concept = concept
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="modal", id="concept"):
+            yield Static(
+                Text(self.concept.title, style="bold"),
+                classes="modal-question",
+            )
+            with VerticalScroll(id="concept-body"):
+                yield Copyable(render.markdown(self.concept.body))
             yield Static("esc to close", classes="modal-hint")
 
 
@@ -383,6 +419,11 @@ class MenuScreen(AppScreen[None]):
         sh = self.app.sh
         self.app.sub_title = self.app.label()
         items = [
+            (
+                "learn",
+                "Learn",
+                "guided exercises — understand before you write",
+            ),
             ("exam", "Exam", "%d levels, real exam rules" % sh.N_LEVELS),
             ("practice", "Practice", "any exercise, full feedback"),
             (
@@ -393,13 +434,28 @@ class MenuScreen(AppScreen[None]):
             ("switch", "Switch exam", "now: %s" % self.app.label()),
             ("quit", "Quit", ""),
         ]
+        # C and Rank 05 have no guides: no Learn there
+        if not any(
+            guides.has_guide(name)
+            for name in guides.IN_SCOPE
+            if name in sh.ALL_EXERCISES
+        ):
+            items = [item for item in items if item[0] != "learn"]
         menu = self.query_one("#menu", OptionList)
-        highlighted = menu.highlighted
+        # keep the entry highlighted, not its index: Learn comes and goes
+        # with a switch of exam
+        index = menu.highlighted
+        before = (
+            menu.get_option_at_index(index).id
+            if index is not None and index < menu.option_count
+            else None
+        )
         menu.clear_options()
         for oid, label, hint in items:
             prompt = "%s\n  [dim]%s[/dim]" % (label, hint) if hint else label
             menu.add_option(Option(prompt, id=oid))
-        menu.highlighted = highlighted if highlighted is not None else 0
+        ids = [oid for oid, _label, _hint in items]
+        menu.highlighted = ids.index(before) if before in ids else 0
         self.query_one("#glance", Static).update(self.glance())
 
     def glance(self) -> RenderableType:
@@ -428,7 +484,9 @@ class MenuScreen(AppScreen[None]):
     ) -> None:
         choice = event.option.id
         app = self.app
-        if choice == "exam":
+        if choice == "learn":
+            app.push_screen(LearnScreen())
+        elif choice == "exam":
             app.push_screen(ExamScreen())
         elif choice == "practice":
             app.push_screen(PickerScreen())
@@ -460,7 +518,7 @@ class PickerScreen(AppScreen[None]):
         Binding("tab", "next_tab", "next tab"),
     ]
 
-    POOLS = (
+    POOLS: Tuple[Tuple[str, str], ...] = (
         ("exam", "Exam exercises"),
         ("gaps", "My gaps"),
         ("extra", "Extra"),
@@ -553,6 +611,7 @@ class PickerScreen(AppScreen[None]):
                 mark[self.status[name]["status"]],
                 str(entry[1]),
                 name,
+                *self.extra_cells(name),
                 key=name,
             )
         if not table.row_count:
@@ -566,6 +625,10 @@ class PickerScreen(AppScreen[None]):
                     else "no exercise matches"
                 )
             )
+
+    def extra_cells(self, _name: str) -> Tuple[str, ...]:
+        """More columns after the name (LearnScreen's "guide read")."""
+        return ()
 
     def on_input_changed(self, event: Input.Changed) -> None:
         self.fill(event.value)
@@ -607,16 +670,70 @@ class PickerScreen(AppScreen[None]):
         if self.pool == "gaps":
             # the rest of the gaps follow with `n`
             queue = [e[2] for e in self.entries]
-            self.app.push_screen(
-                PracticeScreen(
-                    name, mode="drill", queue=queue, position=queue.index(name)
-                )
+            screen = PracticeScreen(
+                name, mode="drill", queue=queue, position=queue.index(name)
             )
+        else:
+            training = name in self.app.sh.TRAINING_EXERCISES
+            screen = PracticeScreen(
+                name, mode="train" if training else "practice"
+            )
+        self.open_practice(name, screen)
+
+    def open_practice(self, name: str, screen: PracticeScreen) -> None:
+        """Practise `name` — the first time an exercise with a guide is
+        opened, offer the guide (once: a no is remembered, a yes opens it)."""
+        if not guides.has_guide(name) or guides.offered(name):
+            self.app.push_screen(screen)
             return
-        training = name in self.app.sh.TRAINING_EXERCISES
-        self.app.push_screen(
-            PracticeScreen(name, mode="train" if training else "practice")
+
+        def answered(yes: Optional[bool]) -> None:
+            if yes is None:  # esc: back to the list, not answered
+                return
+            if not yes:  # a yes is remembered by open_guide()
+                guides.mark_guide_declined(name)
+            # practice first, the guide over it: esc in the guide comes
+            # back to this screen, a drill with its queue
+            self.app.push_screen(screen)
+            if yes:
+                open_guide(self.app, name, fallback=False)
+
+        self.app.push_screen(ConfirmModal(GUIDE_OFFER), answered)
+
+
+class LearnScreen(PickerScreen):
+    """Learn: this exam's exercises that have a guide, in level order —
+    enter opens the guide."""
+
+    POOLS = (("learn", "Guided exercises"),)
+
+    seen: List[str]
+
+    def __init__(self) -> None:
+        super().__init__("learn")
+
+    def load_pool(self, pool: str) -> None:
+        sh = self.app.sh
+        self.pool = pool
+        self.entries = [
+            e for e in sh.exercise_entries() if e[4] and guides.has_guide(e[2])
+        ]
+        self.status = stats.exercise_status(
+            sh.TOOL, [e[2] for e in self.entries]
         )
+        self.seen = guides.seen_guides()
+        table: DataTable[str] = self.query_one(DataTable)
+        table.clear(columns=True)
+        table.add_columns("", "level", "exercise", "guide")
+        self.fill(self.query_one("#filter", Input).value)
+        table.focus()
+
+    def extra_cells(self, name: str) -> Tuple[str, ...]:
+        return ("[dim]guide read[/dim]" if name in self.seen else "",)
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        event.prevent_default()  # not PickerScreen's: no practice, no offer
+        open_guide(self.app, cast(str, event.row_key.value))
 
 
 # ══════════════════════════════════════════════════════════════
@@ -749,14 +866,15 @@ class SplitScreen(AppScreen[None]):
 
 
 class PracticeScreen(SplitScreen):
-    """Practice/training/drill: grade as often as you like, hints after
-    repeated fails."""
+    """Practice/training/drill/learn: grade as often as you like, hints
+    after repeated fails."""
 
     BINDINGS = [
         Binding("g", "grade", "grademe"),
         Binding("d", "details", "details"),
         Binding("e", "edit", "edit"),
         Binding("t", "stub", "stub"),
+        Binding("l", "guide", "guide"),
         Binding("f", "feedback", "differs from exam?"),
         Binding("n", "next", "next", show=False),
         Binding("escape", "app.pop_screen", "back"),
@@ -863,6 +981,12 @@ class PracticeScreen(SplitScreen):
     def action_feedback(self) -> None:
         self.app.open_feedback("exam", self.ex_name)
 
+    def action_guide(self) -> None:
+        if guides.has_guide(self.ex_name):
+            open_guide(self.app, self.ex_name, fallback=False)
+        else:
+            self.notify("no guide for this exercise yet")
+
     def action_next(self) -> None:
         if self.queue and self.position + 1 < len(self.queue):
             nxt = self.position + 1
@@ -871,6 +995,141 @@ class PracticeScreen(SplitScreen):
             )
             screen.log_entries = self.log_entries
             self.app.switch_screen(screen)
+
+
+class GuideScreen(SplitScreen):
+    """Learn: the subject on top, a guide below — each step's question
+    first, its answer on space. Never part of the exam."""
+
+    BINDINGS = [
+        Binding("space", "advance", "reveal / next"),
+        Binding("b", "back", "back a step"),
+        Binding("c", "concept", "concept"),
+        Binding("escape", "practise", "practise"),
+    ]
+
+    def __init__(self, ex_name: str, guide: guides.Guide) -> None:
+        super().__init__()
+        self.start_ex, self.guide = ex_name, guide
+        self.index = 0
+        n = len(guide.steps)
+        self.revealed: List[bool] = [False] * n
+        self.answers: List[Optional[str]] = [None] * n
+
+    def on_mount(self) -> None:
+        self.show_exercise(self.start_ex)
+        status = Text(" LEARN ", style="bold reverse")
+        status.append("  guide for %s" % self.ex_name, style="dim")
+        self.query_one("#status", Static).update(status)
+        self.show_step()
+
+    def show_step(self) -> None:
+        i = self.index
+        self.set_results(
+            render.guide_step_view(
+                self.guide, i, self.revealed[i], self.answers[i]
+            ),
+            "guide",
+        )
+        self.query_one("#results-pane").border_subtitle = (
+            "space · b · c · esc to practise"
+        )
+
+    def action_advance(self) -> None:
+        i = self.index
+        if not self.revealed[i]:
+            if self.guide.steps[i].predict is not None:
+                self.app.push_screen(
+                    PromptModal("Your answer", ""),
+                    partial(self.after_predict, i),
+                )
+                return
+            self.revealed[i] = True
+        elif i + 1 < len(self.guide.steps):
+            self.index = i + 1
+        else:
+            self.notify("That was the last step. esc to practise.")
+            return
+        self.show_step()
+
+    def after_predict(self, i: int, answer: Optional[str]) -> None:
+        # esc (None) or a blank line: revealed, without a verdict
+        self.answers[i] = (answer or "").strip() or None
+        self.revealed[i] = True
+        self.show_step()
+
+    def action_back(self) -> None:
+        if self.index > 0:
+            self.index -= 1
+            self.show_step()
+
+    def action_concept(self) -> None:
+        see = self.guide.steps[self.index].see
+        if not see:
+            self.notify("no concept page for this step")
+            return
+        pages: Dict[str, guides.Concept] = {}
+        for name in see:
+            concept = self.load_concept(name)
+            if concept is not None:
+                pages[name] = concept
+        if len(see) == 1:
+            self.open_concept(pages, see[0])
+        elif pages:  # each missing one has been named already
+            choices = [(name, c.title) for name, c in pages.items()]
+            self.app.push_screen(
+                ChoiceModal("Concept", choices),
+                partial(self.open_concept, pages),
+            )
+
+    def load_concept(self, name: str) -> Optional[guides.Concept]:
+        try:
+            concept = guides.load_concept(name)
+        except guides.GuideError as exc:
+            self.notify(str(exc), severity="warning")
+            return None
+        if concept is None:
+            self.notify("no concept page %r" % name, severity="warning")
+        return concept
+
+    def open_concept(
+        self, pages: Dict[str, guides.Concept], name: Optional[str]
+    ) -> None:
+        concept = pages.get(name) if name else None
+        if concept is not None:
+            self.app.push_screen(ConceptModal(concept))
+
+    def action_practise(self) -> None:
+        # opened with `l` from practice: back to it, its log and mode kept
+        stack = self.app.screen_stack
+        below = stack[-2] if len(stack) > 1 else None
+        if isinstance(below, PracticeScreen) and below.ex_name == self.ex_name:
+            self.app.pop_screen()
+            return
+        screen = PracticeScreen(self.ex_name, mode="learn")
+        self.app.switch_screen(screen)
+
+
+def open_guide(
+    app: ExamShellApp, ex_name: str, fallback: bool = True
+) -> None:
+    """Open the exercise's guide; without one (none written, or the file
+    is broken) plain practice in learn mode, with a warning — or, with
+    `fallback` off (`l` in practice, already there), the warning only."""
+    try:
+        guide = guides.load_guide(ex_name)
+        problem = "no guide for %s" % ex_name
+    except guides.GuideError as exc:
+        guide, problem = None, "the guide is broken: %s" % exc
+    if guide is None:
+        if not fallback:
+            app.notify(problem, severity="warning")
+            return
+        app.notify(problem + " — practise without it", severity="warning")
+        app.push_screen(PracticeScreen(ex_name, mode="learn"))
+        return
+    guides.mark_guide_seen(ex_name)  # opened: no need to offer it
+    app.push_screen(GuideScreen(ex_name, guide))
 
 
 class ExamScreen(SplitScreen):
@@ -1164,7 +1423,7 @@ class ProgressScreen(AppScreen[None]):
             )
         )
         self.query_one("#per-exercise", Static).update(
-            render.per_exercise_view(summary)
+            render.per_exercise_view(summary, guides.seen_guides())
         )
 
     def action_practice_gaps(self) -> None:
@@ -1256,6 +1515,9 @@ class ExamShellApp(App[None]):
         border: round $primary; background: $surface;
         scrollbar-size: 0 0;
     }
+    #concept { width: 86; max-width: 100%; max-height: 90%; }
+    #concept-body { height: auto; max-height: 30; }
+    #help-body { height: auto; max-height: 80vh; }
     .modal-question { margin-bottom: 1; }
     .modal-hint { color: $text-muted; }
     """
