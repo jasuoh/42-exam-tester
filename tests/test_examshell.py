@@ -18,7 +18,7 @@ import unittest
 from typing import Any, Dict, List, Tuple
 from unittest import mock
 
-from examshell import hints
+from examshell import guides, hints
 from examshell import session_store
 from examshell import shell_common
 from examshell import ui
@@ -26,6 +26,7 @@ from examshell import ui
 from examshell import examshell, stats
 from examshell.exam_bank import EXERCISES, N_LEVELS
 from examshell.training_bank import DIFFICULTIES, TRAINING_EXERCISES
+from examshell.grader import Report
 from tests import chdir_temp, write_solution
 
 
@@ -393,6 +394,93 @@ class GradeExerciseHintTests(unittest.TestCase):
             for _ in range(hints.STUCK_THRESHOLD + 2):
                 examshell.grade_exercise("py_inter", rng, cfg, mode="exam")
         hint.assert_not_called()
+
+    # The guide's ladder (hints.ladder_hint) replaces the bank hint in
+    # practice, learn and drill; the exam never gets either.
+
+    def _guide(self, **rungs: List[str]) -> guides.Guide:
+        return guides.Guide("py_inter", [], [], dict(rungs))
+
+    def _grade_n(
+        self, n: int, mode: str = "practice", guide: Any = None
+    ) -> shell_common.GradeOutcome:
+        cfg = _cfg(self._rendu_with_wrong_solution(), fuzz=0, seed=0)
+        rng = random.Random(0)
+        with mock.patch.object(guides, "load_guide", return_value=guide):
+            for _ in range(n):
+                out = shell_common.grade(
+                    examshell._SH, "py_inter", rng, cfg, mode=mode
+                )
+        return out
+
+    def test_no_ladder_hint_after_one_fail(self) -> None:
+        out = self._grade_n(1, guide=self._guide(default=["one", "two"]))
+        self.assertIsNone(out.hint)
+
+    def test_rung_one_after_two_fails(self) -> None:
+        out = self._grade_n(2, guide=self._guide(default=["one", "two"]))
+        self.assertEqual(out.hint, "one")
+
+    def test_rung_two_from_three_fails(self) -> None:
+        out = self._grade_n(4, guide=self._guide(default=["one", "two"]))
+        self.assertEqual(out.hint, "two")
+
+    def test_ladder_replaces_the_bank_hint(self) -> None:
+        with mock.patch.dict(EXERCISES["py_inter"], {"hint": "bank"}):
+            out = self._grade_n(3, guide=self._guide(default=["a", "b"]))
+        self.assertEqual(out.hint, "b")
+
+    def test_no_fitting_rung_falls_back_to_the_bank_hint(self) -> None:
+        with mock.patch.dict(EXERCISES["py_inter"], {"hint": "bank"}):
+            out = self._grade_n(3, guide=self._guide(other=["x"]))
+        self.assertEqual(out.hint, "bank")
+
+    def test_falls_back_to_bank_hint_without_guide(self) -> None:
+        with mock.patch.dict(EXERCISES["py_inter"], {"hint": "bank"}):
+            self.assertIsNone(self._grade_n(2, guide=None).hint)
+            self.assertEqual(self._grade_n(1, guide=None).hint, "bank")
+
+    def test_broken_guide_falls_back_to_the_bank_hint(self) -> None:
+        cfg = _cfg(self._rendu_with_wrong_solution(), fuzz=0, seed=0)
+        rng = random.Random(0)
+        with mock.patch.dict(
+            EXERCISES["py_inter"], {"hint": "bank"}
+        ), mock.patch.object(
+            guides, "load_guide", side_effect=guides.GuideError("bad")
+        ):
+            for _ in range(3):
+                out = shell_common.grade(
+                    examshell._SH, "py_inter", rng, cfg, mode="practice"
+                )
+        self.assertEqual(out.hint, "bank")
+
+    def test_ladder_also_applies_in_learn_mode(self) -> None:
+        out = self._grade_n(
+            2, mode="learn", guide=self._guide(default=["one", "two"])
+        )
+        self.assertEqual(out.hint, "one")
+
+    def test_fatal_result_uses_the_bank_hint(self) -> None:
+        report = Report("py_inter", "inter")
+        report.fatal = "FORBIDDEN"
+        cfg = _cfg(self._rendu_with_wrong_solution(), fuzz=0, seed=0)
+        guide = self._guide(default=["ordering advice", "more"])
+        with mock.patch.dict(
+            EXERCISES["py_inter"], {"hint": "bank"}
+        ), mock.patch.object(guides, "load_guide", return_value=guide):
+            outs = [
+                shell_common.record(
+                    examshell._SH, "py_inter", report, cfg, "practice"
+                )
+                for _ in range(3)
+            ]
+        self.assertEqual([o.hint for o in outs], [None, None, "bank"])
+
+    def test_no_ladder_in_exam(self) -> None:
+        out = self._grade_n(
+            5, mode="exam", guide=self._guide(default=["one", "two"])
+        )
+        self.assertIsNone(out.hint)
 
     def test_no_hint_when_diagnose_finds_no_pattern(self) -> None:
         cfg = _cfg(self._rendu_with_wrong_solution(), fuzz=0, seed=0)

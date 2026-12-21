@@ -437,6 +437,44 @@ class SessionStoreTests(unittest.TestCase):
         self.assertIsNotNone(session_store.load("py"))
 
 
+class LadderHintTests(unittest.TestCase):
+    """hints.ladder_hint(): the guide's rung for a fail streak."""
+
+    def _report(self, args: Any, fatal: str = "") -> Report:
+        report = Report("ex", "f")
+        report.fatal = fatal
+        if args is not None:
+            report.failures = [Failure(args, 1, 2)]
+        return report
+
+    def _guide(self) -> Any:
+        from examshell.guides import Guide
+
+        return Guide(
+            "ex",
+            [],
+            [],
+            {"empty list": ["e1", "e2"], "default": ["d1", "d2"]},
+        )
+
+    def test_label_specific_rung_wins_over_default(self) -> None:
+        report = self._report(([],))
+        self.assertEqual(hints.ladder_hint(self._guide(), report, 2), "e1")
+        self.assertEqual(hints.ladder_hint(self._guide(), report, 9), "e2")
+
+    def test_default_when_no_label_matches(self) -> None:
+        report = self._report(([5, 6, 7],))
+        self.assertEqual(hints.ladder_hint(self._guide(), report, 3), "d2")
+
+    def test_none_below_two_fails(self) -> None:
+        report = self._report(([],))
+        self.assertIsNone(hints.ladder_hint(self._guide(), report, 1))
+
+    def test_none_without_failures(self) -> None:
+        report = self._report(None, fatal="FORBIDDEN")
+        self.assertIsNone(hints.ladder_hint(self._guide(), report, 5))
+
+
 class HintsTests(unittest.TestCase):
     """diagnose() is a heuristic, not a proof — these tests only pin down
     the specific, deliberately narrow patterns it's supposed to catch

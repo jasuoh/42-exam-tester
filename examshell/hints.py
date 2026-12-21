@@ -41,6 +41,7 @@ from ._types import Exercise
 
 if TYPE_CHECKING:
     from .grader import Report
+    from .guides import Guide
 
 STUCK_THRESHOLD = 3
 
@@ -191,3 +192,25 @@ def hint_for(ex: Exercise, report: Report) -> Optional[str]:
         category = classify(report)
         return raw.get(category) or raw.get("default") or diagnose(report)
     return raw or diagnose(report)
+
+
+def ladder_hint(guide: Guide, report: Report, streak: int) -> Optional[str]:
+    """The guide's rung for a student `streak` fails in a row, or None.
+    Rung 1 from the 2nd fail, rung 2 from the 3rd (the last one repeats).
+    The label is the first part of the failing input's description that
+    the guide has hints for, else "default". A result with no failure to
+    describe (forbidden call, timeout, crash) gets no rung: "default" is
+    ordering advice there, and the bank's hint names the real cause."""
+    if streak < 2 or not guide.hints or not report.failures:
+        return None
+    from .case_labels import describe
+
+    label = "default"
+    for part in describe(report.failures[0]).split(" · "):
+        if part in guide.hints:
+            label = part
+            break
+    rungs = guide.hints.get(label)
+    if not rungs:
+        return None
+    return rungs[min(streak - 2, len(rungs) - 1)]

@@ -63,6 +63,7 @@ from typing import (
 )
 
 from . import (
+    guides,
     hints,
     layout,
     session_store,
@@ -377,6 +378,15 @@ def tester_for_slot(slot: str) -> Tester:
     return py_shell
 
 
+def _guide_for(ex_name: str) -> Optional[guides.Guide]:
+    """The exercise's guide, or None — a broken file must never crash
+    grading, it just means today's bank hint."""
+    try:
+        return guides.load_guide(ex_name)
+    except guides.GuideError:
+        return None
+
+
 def record(
     sh: Tester, ex_name: str, report: Report, cfg: TesterConfig, mode: str
 ) -> GradeOutcome:
@@ -395,7 +405,12 @@ def record(
     )
     hint = None
     if not report.ok and mode != "exam":
-        if stats.consecutive_fails(sh.TOOL, ex_name) >= hints.STUCK_THRESHOLD:
+        streak = stats.consecutive_fails(sh.TOOL, ex_name)
+        guide = _guide_for(ex_name)
+        if guide is not None:
+            # the ladder replaces the bank hint, never joins it
+            hint = hints.ladder_hint(guide, report, streak)
+        if hint is None and streak >= hints.STUCK_THRESHOLD:
             hint = hints.hint_for(ex, report)
     return GradeOutcome(report, solution_path(sh, ex_name, cfg), hint)
 
