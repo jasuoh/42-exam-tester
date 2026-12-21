@@ -289,11 +289,17 @@ def migrate_folder(
     except OSError as err:
         return "%s: couldn't move solutions into folders: %s" % (tester, err)
     try:
-        if result.moved:
-            sync.rename_seen(
-                rendu,
-                {f: "%s/%s" % (f[: -len(ext)], f) for f in result.moved},
-            )
+        # every flat name of an exercise, moved now or gone already (a
+        # pending archive or deletion); a flat file left in place keeps
+        # its name, it isn't the folder file
+        sync.rename_seen(
+            rendu,
+            {
+                n + ext: "%s/%s%s" % (n, n, ext)
+                for n in names
+                if n + ext not in result.conflicts
+            },
+        )
         if result.headers or result.dropped:
             sync.track_headers(rendu, result.headers, result.dropped)
     except OSError as err:

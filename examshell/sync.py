@@ -506,15 +506,20 @@ def _save_solution_state(
 
 def rename_seen(folder: str, renames: Mapping[str, str]) -> None:
     """Follow solutions that moved (``a.py`` -> ``a/a.py``): without
-    this the next sync would read the old names as deletions."""
+    this the next sync would read the old names as deletions. Also
+    renames names whose file is already gone (archived or deleted
+    before the move): sync ignores flat names, so their removal would
+    never reach the repo. Of two removals of one file the newer wins."""
     if not os.path.isfile(os.path.join(folder, SOLUTION_STATE)):
         return
     seen, removed = _solution_state(folder)
-    _save_solution_state(
-        folder,
-        {renames.get(n, n) for n in seen},
-        {renames.get(n, n): t for n, t in removed.items()},
-    )
+    new_seen = {renames.get(n, n) for n in seen}
+    new_removed: Dict[str, float] = {}
+    for name, when in removed.items():
+        key = renames.get(name, name)
+        new_removed[key] = max(new_removed.get(key, 0), when)
+    if new_seen != seen or new_removed != removed:
+        _save_solution_state(folder, new_seen, new_removed)
 
 
 def track_headers(

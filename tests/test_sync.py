@@ -602,6 +602,49 @@ class SyncTests(unittest.TestCase):
         self.b.sync()
         self.assertEqual(self.b.read("rendu", PY), "B")
 
+    def pending_flat_removal(self, state: Dict[str, Any]) -> None:
+        """An older ExamShell pushed flat py_inter.py at T = 1000; the
+        file has gone from rendu/ since (`state` records how) without a
+        sync. Updating migrates, then syncs: the removal must reach the
+        repo, and the repo's copy must not come back."""
+        from examshell import examshell as sh
+
+        self.a.setup(self.url)
+        self.remote_commit(
+            {"solutions/rendu/py_inter.py": "old exam solution"},
+            {"solutions": {"rendu/py_inter.py": 1000}, "removed": {}},
+        )
+        os.makedirs(self.a.dirs["rendu"], exist_ok=True)
+        with open(
+            os.path.join(self.a.dirs["rendu"], sync.SOLUTION_STATE), "w"
+        ) as fh:
+            json.dump(state, fh)
+        shell_common.migrate_layout(
+            sh, sh.default_config(rendu=self.a.dirs["rendu"])
+        )
+        result = self.a.sync()
+        self.assertEqual(result.pushed["removals"], 1)
+        self.assertEqual(result.pulled["solutions"], 0)
+        self.assertFalse(
+            os.path.exists(os.path.join(self.a.dirs["rendu"], "py_inter"))
+        )
+        self.assertNotIn("rendu/" + PY, self.repo_files(self.a))
+        self.assertNotIn("rendu/py_inter.py", self.repo_files(self.a))
+        self.b.setup(self.url)
+        self.assertFalse(
+            os.path.exists(os.path.join(self.b.dirs["rendu"], PY))
+        )
+
+    def test_flat_archive_pending_at_update_reaches_the_repo(self) -> None:
+        # archive_exam_solutions already moved the file and marked it
+        self.pending_flat_removal(
+            {"seen": [], "removed": {"py_inter.py": 5000}}
+        )
+
+    def test_flat_file_deleted_before_update_reaches_the_repo(self) -> None:
+        # deleted by hand: only `seen` still names it
+        self.pending_flat_removal({"seen": ["py_inter.py"], "removed": {}})
+
     def test_paused_exam_resumes_on_the_other_device_and_stays_finished(
         self,
     ) -> None:
