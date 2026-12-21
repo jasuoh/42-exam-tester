@@ -194,6 +194,9 @@ class GuideContentTests(unittest.TestCase):
         self.assertIn("py_cryptic_sorter", guides.IN_SCOPE)
         self.assertIn("py_merge_sorted_lists", guides.IN_SCOPE)
 
+    def test_every_in_scope_exercise_has_a_guide(self) -> None:
+        self.assertEqual(set(_names(guides.GUIDES_DIR)), guides.IN_SCOPE)
+
     def test_every_guide_file_is_in_scope(self) -> None:
         names = _names(guides.GUIDES_DIR)
         self.assertTrue(names)
