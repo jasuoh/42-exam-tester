@@ -275,7 +275,8 @@ def has_guide(exercise: str) -> bool:
 
 
 def seen_guides() -> List[str]:
-    """The exercises whose guide was offered or opened on this device."""
+    """The exercises whose guide was opened on this device; a declined
+    offer is in `declined_guides` instead."""
     seen = settings.load_config().get("guides_seen")
     if not isinstance(seen, list):
         return []
@@ -309,8 +310,9 @@ def mark_guide_declined(exercise: str) -> None:
 
 
 def mark_guide_seen(exercise: str) -> None:
-    """Remember the offer was made, so it is asked once.  Best-effort,
-    like every settings write: unwritable means asked again."""
+    """Remember the guide was opened: Progress says "guide read" and
+    the offer is not asked again.  Best-effort, like every settings
+    write: unwritable means asked again."""
     seen = seen_guides()
     if exercise not in seen:
         settings.update_config("guides_seen", seen + [exercise])

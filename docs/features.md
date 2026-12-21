@@ -121,8 +121,9 @@ touches. None of this exists in the exam.
 <p align="center"><img src="img/tui-progress.svg" alt="Progress: readiness per level and practice history" width="720"></p>
 
 Every exercise the exam can draw, level by level: passed at least once,
-tried but never passed, never tried. Exercises whose Learn guide you've opened say "guide read". Below it:
-attempts, pass rate, streak, the last four weeks and your exam times. A pass in the exam, in practice or
+tried but never passed, never tried. Exercises whose Learn guide you've
+opened say "guide read". Below it: attempts, pass rate, streak, the last
+four weeks and your exam times. A pass in the exam, in practice or
 via `--grade` all count. All of it comes from `stats.jsonl`, which never
 leaves your machine (unless you sync it).
 
