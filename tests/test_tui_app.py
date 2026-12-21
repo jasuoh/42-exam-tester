@@ -776,10 +776,11 @@ class TuiLearnTests(_Isolated, unittest.IsolatedAsyncioTestCase):
             self.assertEqual(levels, sorted(levels))  # level order
             table: DataTable[str] = learn.query_one("#table", DataTable)
             self.assertNotIn("guide read", str(table.get_row_at(0)))
+            first = learn.entries[0][2]  # the top row: lowest level
             await pilot.press("enter")
             await pilot.pause()
             self.assertIsInstance(app.screen, tui_app.GuideScreen)
-            self.assertTrue(guides.seen_guide(guided[0]))
+            self.assertTrue(guides.seen_guide(first))
             await pilot.press("escape")  # → practice, in learn mode
             await pilot.pause()
             practice = app.screen
