@@ -118,6 +118,14 @@ class GuideTests(unittest.TestCase):
         self.assertEqual(s.body[-2:], ["see: x", "````"])
         self.assertEqual(s.see, ["y"])
 
+    def test_tilde_fences_are_code_too(self) -> None:
+        text = "## A\n? q\n~~~\nsee: x\n```\n~~~\nsee: y\n"
+        s = guides.parse_guide("ex", text).steps[0]
+        self.assertEqual(s.body, ["~~~", "see: x", "```", "~~~"])
+        self.assertEqual(s.see, ["y"])
+        with self.assertRaises(guides.GuideError):
+            guides.parse_guide("ex", "## A\n? q\n~~~python\nx\n```\n")
+
     def test_unclosed_fence_is_an_error(self) -> None:
         with self.assertRaises(guides.GuideError) as ctx:
             guides.parse_guide("ex", "## A\n? q\ntext\n```\ncode\n")
@@ -244,6 +252,34 @@ class GuideContentTests(unittest.TestCase):
                     elif not fence:
                         self.assertFalse(line.startswith(" "), where)
                 self.assertFalse(fence, path)
+
+    def test_no_prose_line_starts_a_markdown_block(self) -> None:
+        # questions and bodies reflow as Markdown: a prose line starting
+        # with "- ", "1. ", "# ", "> " ... would turn into a list, a
+        # heading or a quote.  The guides use none on purpose.
+        marker = re.compile(r"^(?:[-*+] |\d+[.)] |#+ |> )")
+        paths = (_md_files(guides.GUIDES_DIR)
+                 + _md_files(guides.CONCEPTS_DIR))
+        for path in paths:
+            concept = os.path.dirname(path) == guides.CONCEPTS_DIR
+            with open(path, encoding="utf-8") as fh:
+                lines = fh.read().splitlines()
+            fence = False
+            for no, line in enumerate(lines, 1):
+                where = "%s:%d" % (os.path.basename(path), no)
+                if line.startswith(("```", "~~~")):
+                    fence = not fence
+                    continue
+                if fence or (concept and no == 1):
+                    continue
+                if not concept:
+                    if line.strip().casefold() == "## hints":
+                        break  # rungs are plain text, never Markdown
+                    if line.startswith("## "):
+                        continue  # a step's title
+                    if line.startswith("? "):
+                        line = line[2:]  # the question is Markdown
+                self.assertIsNone(marker.match(line), where)
 
     def test_guides_never_define_the_exercise_function(self) -> None:
         functions = [str(e["function"]) for n, e in _banks().items()

@@ -34,6 +34,7 @@ from rich.panel import Panel
 from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
+from rich.theme import Theme
 
 from .. import case_labels, guides, ui
 from .._types import Event
@@ -246,9 +247,25 @@ class _GuideCode(CodeBlock):
         )
 
 
+# rich's inline code is bold cyan on black: a black box on any terminal
+# whose background isn't black.  Same colour, the terminal's background.
+_INLINE_CODE = Theme({"markdown.code": "bold cyan"})
+
+
 class _GuideMarkdown(Markdown):
     elements = dict(Markdown.elements, fence=_GuideCode,
                     code_block=_GuideCode)
+
+    def __rich_console__(
+        self, console: Console, options: ConsoleOptions
+    ) -> RenderResult:
+        # the styles are looked up while rendering: the theme only has
+        # to be there until the last line is out
+        console.push_theme(_INLINE_CODE)
+        try:
+            yield from super().__rich_console__(console, options)
+        finally:
+            console.pop_theme()
 
 
 def markdown(lines: Sequence[str]) -> Markdown:

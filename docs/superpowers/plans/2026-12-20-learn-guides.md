@@ -22,14 +22,17 @@
 - Menu: **Learn · Exam · Practice · Progress · Switch exam · Quit**; `AGENTS.md`'s "Five menu entries" rule updated to six in the same commit.
 - Ladder: rung 1 after the 2nd consecutive fail, rung 2 from the 3rd (`hints.STUCK_THRESHOLD == 3`).
 
-## Guide file format (refines the spec's sketch; the `## hints` block uses sections so hint text may contain any character)
+## Guide file format (refines the spec's sketch; the `## hints` block uses sections so hint text may contain any character; Markdown since Task 4b)
 
-```
+````
 concepts: tuple-comparison, sorting-by-hand
 
 ## What does it really ask?
 ? question line(s), shown first
-body lines, revealed on space (indented lines are code, kept verbatim)
+body lines, Markdown, revealed on space
+```python
+code in fences (``` or ~~~), kept verbatim, never a directive
+```
 predict: (3, "b") < (3, "a") = False
 see: sorting-by-hand
 
@@ -40,9 +43,9 @@ see: sorting-by-hand
 [default]
 1: ...
 2: ...
-```
+````
 
-Concept page: first line `# <Title>`, then free text (same `?` / `predict:` rules not supported — plain reading).
+Concept page: first line `# <Title>`, then Markdown (same `?` / `predict:` rules not supported — plain reading).
 
 ## Review Focus
 
@@ -82,8 +85,8 @@ Concept page: first line `# <Title>`, then free text (same `?` / `predict:` rule
 ### Task 2: Pilot content and packaging
 
 **Files:**
-- Create: `examshell/guides/py_cryptic_sorter.txt`, `examshell/guides/py_merge_sorted_lists.txt`, `examshell/guides/concepts/{tuple-comparison,stable-sort,sorting-by-hand,two-pointers}.txt`
-- Modify: `pyproject.toml` (`[tool.setuptools.package-data] examshell = ["subjects/*/*.txt", "guides/*.txt", "guides/concepts/*.txt"]`)
+- Create: `examshell/guides/py_cryptic_sorter.md`, `examshell/guides/py_merge_sorted_lists.md`, `examshell/guides/concepts/{tuple-comparison,stable-sort,sorting-by-hand,two-pointers}.md`
+- Modify: `pyproject.toml` (`[tool.setuptools.package-data] examshell = ["subjects/*/*.txt", "guides/*.md", "guides/concepts/*.md"]`)
 - Test: `tests/test_guides.py`
 
 **Interfaces:**
@@ -161,7 +164,7 @@ Concept page: first line `# <Title>`, then free text (same `?` / `predict:` rule
 ### Task 7: The other 19 guides
 
 **Files:**
-- Create: `examshell/guides/<exercise>.txt` for the remaining Rank 03 (12) and Rank 04 (6) standard exercises; concept pages they need (e.g. `stack`, `base-conversion`, `recursion-and-backtracking`, `sliding-window`, `graph-traversal`, `matrix-indexing`)
+- Create: `examshell/guides/<exercise>.md` for the remaining Rank 03 (12) and Rank 04 (6) standard exercises; concept pages they need (e.g. `stack`, `base-conversion`, `recursion-and-backtracking`, `sliding-window`, `graph-traversal`, `matrix-indexing`)
 - Test: `tests/test_guides.py`
 
 - [ ] **Step 1: Write failing test** `test_every_in_scope_exercise_has_a_guide` (`set(guide files) == IN_SCOPE`).

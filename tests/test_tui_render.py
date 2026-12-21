@@ -205,6 +205,22 @@ class GuideStepViewTests(unittest.TestCase):
         self.assertNotIn("**", shown)
         self.assertIn("tuple-comparison", shown)
 
+    def test_inline_code_has_no_background(self) -> None:
+        # the terminal's own colours: no black box behind `name`, also
+        # once Copyable has flattened the Markdown to Text
+        console = Console(width=60, file=io.StringIO())
+        flat = render.to_text(render.markdown(["use `xs` here"]), 60,
+                              console)
+        spans = [s for s in flat.spans
+                 if flat.plain[s.start:s.end] == "xs"]
+        self.assertTrue(spans)
+        for span in spans:
+            style = console.get_style(span.style)
+            self.assertIsNone(style.bgcolor)
+            self.assertTrue(style.bold)
+        # the console's own theme is left as it was
+        self.assertIsNotNone(console.get_style("markdown.code").bgcolor)
+
     def test_predict_shows_verdict(self) -> None:
         guide = self._guide()
         asked = text_of(render.guide_step_view(guide, 1, False, None))

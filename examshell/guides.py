@@ -16,7 +16,7 @@ app renders them.  The format:
     body lines, Markdown
     ```python
     code: kept verbatim, never a directive (see: x here is code)
-    ```
+    ```                       (~~~ fences work the same way)
     predict: (3, "b") < (3, "a") = False
     see: sorting-by-hand
 
@@ -46,9 +46,10 @@ IN_SCOPE: FrozenSet[str] = frozenset(
 )
 
 _DIRECTIVE = re.compile(r"^[a-z_]+:")
-# A Markdown code fence: ``` and an optional language, at most three
-# spaces in.  It closes on a bare fence at least as long.
-_FENCE = re.compile(r"^ {0,3}(`{3,})([^`]*)$")
+# A Markdown code fence: ``` or ~~~ and an optional language, at most
+# three spaces in.  It closes on a bare fence of the same character, at
+# least as long — what rich's Markdown reads as a fence, too.
+_FENCE = re.compile(r"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$")
 _RUNG = re.compile(r"^(\d+):\s*(.*)$")
 
 
@@ -99,7 +100,7 @@ class _Fences:
     """Tracks the code fences of a file, line by line."""
 
     def __init__(self) -> None:
-        self.ticks = ""  # the open fence's backticks; "" outside
+        self.ticks = ""  # the open fence's ``` or ~~~; "" outside
         self.opened = 0  # its line number
 
     def code(self, no: int, line: str) -> bool:
@@ -108,6 +109,7 @@ class _Fences:
         m = _FENCE.match(line)
         if self.ticks:
             if (m is not None and not m.group(2).strip()
+                    and m.group(1)[0] == self.ticks[0]
                     and len(m.group(1)) >= len(self.ticks)):
                 self.ticks = ""
             return True
