@@ -2,9 +2,13 @@
 """Tests for the Learn guide loader."""
 from __future__ import annotations
 
+import os
+import re
 import unittest
+from typing import Dict, List, Set
 
-from examshell import guides
+from examshell import case_labels, exam_bank, exam_bank_r04, guides
+from examshell.grader import Failure
 
 GUIDE = """\
 concepts: tuple-comparison, sorting-by-hand
@@ -93,6 +97,103 @@ class GuideTests(unittest.TestCase):
     def test_missing_file_is_none(self) -> None:
         self.assertIsNone(guides.load_guide("no_such_exercise_xyz"))
         self.assertIsNone(guides.load_concept("no-such-concept-xyz"))
+
+
+def _txt_files(folder: str) -> List[str]:
+    return sorted(os.path.join(folder, f) for f in os.listdir(folder)
+                  if f.endswith(".txt"))
+
+
+def _names(folder: str) -> List[str]:
+    return [os.path.basename(p)[:-4] for p in _txt_files(folder)]
+
+
+def _banks() -> Dict[str, Dict[str, object]]:
+    merged: Dict[str, Dict[str, object]] = {}
+    merged.update(exam_bank.EXERCISES)
+    merged.update(exam_bank_r04.EXERCISES)
+    return merged
+
+
+class GuideContentTests(unittest.TestCase):
+    """The shipped guides and concept pages, read from disk."""
+
+    def test_in_scope_is_the_standard_exercises(self) -> None:
+        self.assertEqual(len(guides.IN_SCOPE), 21)
+        self.assertIn("py_cryptic_sorter", guides.IN_SCOPE)
+        self.assertIn("py_merge_sorted_lists", guides.IN_SCOPE)
+
+    def test_every_guide_file_is_in_scope(self) -> None:
+        names = _names(guides.GUIDES_DIR)
+        self.assertTrue(names)
+        for name in names:
+            self.assertIn(name, guides.IN_SCOPE)
+
+    def test_every_guide_parses(self) -> None:
+        for name in _names(guides.GUIDES_DIR):
+            g = guides.load_guide(name)
+            assert g is not None
+            self.assertTrue(g.steps, name)
+            self.assertIn("default", g.hints, name)
+
+    def test_every_reference_resolves(self) -> None:
+        for name in _names(guides.GUIDES_DIR):
+            g = guides.load_guide(name)
+            assert g is not None
+            refs = list(g.concepts)
+            for step in g.steps:
+                refs.extend(step.see)
+            for ref in refs:
+                self.assertIsNotNone(guides.load_concept(ref),
+                                     "%s -> %s" % (name, ref))
+
+    def test_every_concept_is_used(self) -> None:
+        used: Set[str] = set()
+        for name in _names(guides.GUIDES_DIR):
+            g = guides.load_guide(name)
+            assert g is not None
+            used.update(g.concepts)
+            for step in g.steps:
+                used.update(step.see)
+        for concept in _names(guides.CONCEPTS_DIR):
+            self.assertIn(concept, used)
+            self.assertIsNotNone(guides.load_concept(concept))
+
+    def test_lines_fit_and_have_no_trailing_space(self) -> None:
+        paths = (_txt_files(guides.GUIDES_DIR)
+                 + _txt_files(guides.CONCEPTS_DIR))
+        for path in paths:
+            with open(path, encoding="utf-8") as fh:
+                for no, line in enumerate(fh.read().splitlines(), 1):
+                    where = "%s:%d" % (os.path.basename(path), no)
+                    self.assertLessEqual(len(line), 80, where)
+                    self.assertEqual(line, line.rstrip(), where)
+                    self.assertNotIn("\t", line, where)
+
+    def test_guides_never_define_the_exercise_function(self) -> None:
+        functions = [str(e["function"]) for n, e in _banks().items()
+                     if n in guides.IN_SCOPE]
+        defs = re.compile(r"\bdef\s+(%s)\s*\(" % "|".join(functions))
+        paths = (_txt_files(guides.GUIDES_DIR)
+                 + _txt_files(guides.CONCEPTS_DIR))
+        for path in paths:
+            with open(path, encoding="utf-8") as fh:
+                self.assertIsNone(defs.search(fh.read()), path)
+
+    def test_ladder_keys_are_labels_the_cases_produce(self) -> None:
+        banks = _banks()
+        for name in _names(guides.GUIDES_DIR):
+            g = guides.load_guide(name)
+            assert g is not None
+            cases = banks[name]["cases"]
+            assert isinstance(cases, list)
+            real = {"default"}
+            for args in cases:
+                label = case_labels.describe(Failure(args, None, None))
+                real.update(p for p in label.split(" · ") if p)
+            for key, rungs in g.hints.items():
+                self.assertIn(key, real, "%s [%s]" % (name, key))
+                self.assertEqual(len(rungs), 2, "%s [%s]" % (name, key))
 
 
 if __name__ == "__main__":

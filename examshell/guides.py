@@ -24,10 +24,21 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Dict, List, NamedTuple, Optional, Tuple
+from typing import Dict, FrozenSet, List, NamedTuple, Optional, Tuple
+
+from . import exam_bank, exam_bank_r04
 
 GUIDES_DIR = os.path.join(os.path.dirname(__file__), "guides")
 CONCEPTS_DIR = os.path.join(GUIDES_DIR, "concepts")
+
+# The exercises the Rank 03 and Rank 04 exams can draw: the ones a guide
+# is written for.  Extra exercises and Rank 05 have none (yet).
+IN_SCOPE: FrozenSet[str] = frozenset(
+    name
+    for bank in (exam_bank.EXERCISES, exam_bank_r04.EXERCISES)
+    for name, ex in bank.items()
+    if ex.get("standard")
+)
 
 _DIRECTIVE = re.compile(r"^[a-z_]+:")
 _RUNG = re.compile(r"^(\d+):\s*(.*)$")
