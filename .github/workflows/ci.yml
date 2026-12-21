@@ -6,6 +6,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Least privilege: every job only checks out and runs tests or lint, so the
+# token never needs write access (the repository default may grant it).
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -103,7 +108,9 @@ jobs:
   # Kept minimal (no rich, no C compile pass, no lint) since its only job
   # is catching syntax/stdlib usage that 3.8 doesn't have.
   minimum-python-version:
-    runs-on: ubuntu-latest
+    # Pinned: setup-python has no 3.8 build for the newer Ubuntu images
+    # that ubuntu-latest points to.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
