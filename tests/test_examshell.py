@@ -15,7 +15,7 @@ import re
 import tempfile
 import time
 import unittest
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from unittest import mock
 
 from examshell import guides, hints
@@ -402,7 +402,10 @@ class GradeExerciseHintTests(unittest.TestCase):
         return guides.Guide("py_inter", [], [], dict(rungs))
 
     def _grade_n(
-        self, n: int, mode: str = "practice", guide: Any = None
+        self,
+        n: int,
+        mode: str = "practice",
+        guide: Optional[guides.Guide] = None,
     ) -> shell_common.GradeOutcome:
         cfg = _cfg(self._rendu_with_wrong_solution(), fuzz=0, seed=0)
         rng = random.Random(0)
@@ -477,9 +480,11 @@ class GradeExerciseHintTests(unittest.TestCase):
         self.assertEqual([o.hint for o in outs], [None, None, "bank"])
 
     def test_no_ladder_in_exam(self) -> None:
-        out = self._grade_n(
-            5, mode="exam", guide=self._guide(default=["one", "two"])
-        )
+        """Exam attempts don't count toward the streak, so the guard is
+        only exercised by a student who already failed in practice."""
+        guide = self._guide(default=["one", "two"])
+        self.assertEqual(self._grade_n(3, guide=guide).hint, "two")
+        out = self._grade_n(1, mode="exam", guide=guide)
         self.assertIsNone(out.hint)
 
     def test_no_hint_when_diagnose_finds_no_pattern(self) -> None:

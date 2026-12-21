@@ -26,6 +26,7 @@ from examshell import (
 from examshell.examshell import Session
 from examshell.shell_common import Session as SessionState
 from examshell.grader import Failure, Report
+from examshell.guides import Guide
 
 
 _T = TypeVar("_T")
@@ -447,14 +448,16 @@ class LadderHintTests(unittest.TestCase):
             report.failures = [Failure(args, 1, 2)]
         return report
 
-    def _guide(self) -> Any:
-        from examshell.guides import Guide
-
+    def _guide(self) -> Guide:
         return Guide(
             "ex",
             [],
             [],
-            {"empty list": ["e1", "e2"], "default": ["d1", "d2"]},
+            {
+                "empty list": ["e1", "e2"],
+                "single element": [],
+                "default": ["d1", "d2"],
+            },
         )
 
     def test_label_specific_rung_wins_over_default(self) -> None:
@@ -465,6 +468,17 @@ class LadderHintTests(unittest.TestCase):
     def test_default_when_no_label_matches(self) -> None:
         report = self._report(([5, 6, 7],))
         self.assertEqual(hints.ladder_hint(self._guide(), report, 3), "d2")
+
+    def test_later_label_part_matches(self) -> None:
+        # described as "single element · empty list"; only the second
+        # part is a key of this guide
+        guide = Guide("ex", [], [], {"empty list": ["e1"], "default": ["d"]})
+        report = self._report(([5], []))
+        self.assertEqual(hints.ladder_hint(guide, report, 2), "e1")
+
+    def test_label_with_no_rungs_gives_none(self) -> None:
+        report = self._report(([5],))
+        self.assertIsNone(hints.ladder_hint(self._guide(), report, 2))
 
     def test_none_below_two_fails(self) -> None:
         report = self._report(([],))
