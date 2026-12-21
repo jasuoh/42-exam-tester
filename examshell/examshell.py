@@ -853,7 +853,7 @@ def run_tui_on_last_exam(
         c_cfg,
         args,
         rendus={SYNC_SLOT: cfg.rendu},
-        notice="; ".join(n for n in (notice, c_notice) if n) or None,
+        notice="\n".join(n for n in (notice, c_notice) if n) or None,
     )
 
 

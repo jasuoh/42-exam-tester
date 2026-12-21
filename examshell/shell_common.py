@@ -252,9 +252,10 @@ def solution_path(sh: Tester, ex_name: str, cfg: TesterConfig) -> str:
 
 def migrate_layout(sh: Tester, cfg: TesterConfig) -> Optional[str]:
     """Move old flat solutions into their exercise folders (once; see
-    layout.migrate). Returns a one-line notice, or None if nothing moved
-    and nothing is in the way. Never raises: a folder we can't write to
-    just keeps its flat files."""
+    layout.migrate). Returns a one-line notice that names the tester and
+    any file left in place, or None if nothing moved and nothing is in
+    the way. Never raises: a folder we can't write to just keeps its
+    flat files."""
     from . import sync
 
     ext = sh.SOURCE_EXT
@@ -273,11 +274,12 @@ def migrate_layout(sh: Tester, cfg: TesterConfig) -> Optional[str]:
 
         for rank_id in ranks.CHOICES:
             names.update(ranks.get(rank_id).all_exercises())
+    tester = "C" if ext == ".c" else "Python"
     problem = ""
     try:
         result = layout.migrate(cfg.rendu, names, ext, headers)
     except OSError as err:
-        return "couldn't move solutions into folders: %s" % err
+        return "%s: couldn't move solutions into folders: %s" % (tester, err)
     try:
         if result.moved:
             sync.rename_seen(
@@ -287,18 +289,44 @@ def migrate_layout(sh: Tester, cfg: TesterConfig) -> Optional[str]:
         if result.headers or result.dropped:
             sync.track_headers(cfg.rendu, result.headers, result.dropped)
     except OSError as err:
-        problem = " — couldn't update the sync state: %s" % err
-    if not result.moved and not result.conflicts:
-        return problem.lstrip(" —") or None
-    notice = "moved %d solutions into their exercise folders" % len(
-        result.moved
-    )
-    if result.conflicts:
-        notice += (
-            " — %d left in place: a file already exists in the folder"
-            % (len(result.conflicts))
+        problem = "couldn't update the sync state: %s" % err
+    parts: List[str] = []
+    if result.moved:
+        parts.append(
+            "moved 1 solution into its exercise folder"
+            if len(result.moved) == 1
+            else "moved %d solutions into their exercise folders"
+            % len(result.moved)
         )
-    return notice + problem
+    if result.conflicts:
+        parts.append(_left_in_place(cfg.rendu, result.conflicts, ext))
+    if problem:
+        parts.append(problem)
+    return "%s: %s" % (tester, "; ".join(parts)) if parts else None
+
+
+# flat files named in a "left in place" notice before "and N more"
+LEFT_IN_PLACE_SHOWN = 3
+
+
+def _left_in_place(rendu: str, names: Sequence[str], ext: str) -> str:
+    """Name the flat files a migration couldn't move — the student has
+    to pick which copy is theirs, so the notice must say which."""
+    flat = [os.path.join(rendu, n) for n in names]
+    if len(flat) == 1:
+        where = "%s (%s already exists)" % (
+            flat[0],
+            layout.exercise_path(rendu, names[0][: -len(ext)], ext),
+        )
+    else:
+        where = ", ".join(flat[:LEFT_IN_PLACE_SHOWN])
+        if len(flat) > LEFT_IN_PLACE_SHOWN:
+            where += " and %d more" % (len(flat) - LEFT_IN_PLACE_SHOWN)
+        where += " (their folder already holds the file)"
+    return (
+        "left in place: %s — keep the copy that is yours, delete the other"
+        % where
+    )
 
 
 def record(

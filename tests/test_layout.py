@@ -185,7 +185,7 @@ class MigrateLayoutTests(unittest.TestCase):
             _Cfg(self.root),  # type: ignore[arg-type]
         )
         self.assertEqual(
-            notice, "moved 1 solutions into their exercise folders"
+            notice, "Python: moved 1 solution into its exercise folder"
         )
         self.assertIn(
             "py_inter/py_inter.py", _read(self.root, sync.SOLUTION_STATE)
@@ -209,9 +209,60 @@ class MigrateLayoutTests(unittest.TestCase):
             _Cfg(self.root),  # type: ignore[arg-type]
         )
         assert notice is not None
-        self.assertIn("moved 1", notice)
-        self.assertIn("1 left in place", notice)
+        flat = os.path.join(self.root, "ft_list_size.c")
+        target = os.path.join(self.root, "ft_list_size", "ft_list_size.c")
+        self.assertEqual(
+            notice,
+            "C: moved 1 solution into its exercise folder; left in place: "
+            "%s (%s already exists) — keep the copy that is yours, "
+            "delete the other" % (flat, target),
+        )
         self.assertEqual(_read(self.root, "sort_list/list.h"), "h")
+
+    def test_conflict_alone_does_not_say_moved_0(self) -> None:
+        _put(self.root, "py_inter.py", "flat")
+        _put(self.root, "py_inter/py_inter.py", "folder")
+        notice = shell_common.migrate_layout(
+            py_shell,
+            _Cfg(self.root),  # type: ignore[arg-type]
+        )
+        assert notice is not None
+        self.assertTrue(notice.startswith("Python: left in place: "))
+        self.assertNotIn("moved", notice)
+        self.assertIn(os.path.join(self.root, "py_inter.py"), notice)
+        # both copies stay: the student decides
+        self.assertEqual(_read(self.root, "py_inter.py"), "flat")
+        self.assertEqual(_read(self.root, "py_inter/py_inter.py"), "folder")
+
+    def test_plural_and_many_conflicts_are_cut_short(self) -> None:
+        names = [
+            "ft_strlen",
+            "ft_strcpy",
+            "ft_swap",
+            "ft_putstr",
+            "ft_atoi",
+            "ft_strdup",
+            "ft_strrev",
+        ]
+        for name in names[:5]:
+            _put(self.root, name + ".c", "flat")
+            _put(self.root, "%s/%s.c" % (name, name), "folder")
+        for name in names[5:]:
+            _put(self.root, name + ".c")
+        notice = shell_common.migrate_layout(
+            c_shell,
+            _Cfg(self.root),  # type: ignore[arg-type]
+        )
+        assert notice is not None
+        self.assertTrue(
+            notice.startswith(
+                "C: moved 2 solutions into their exercise folders; "
+                "left in place: "
+            ),
+            notice,
+        )
+        self.assertIn("and 2 more (their folder already holds", notice)
+        self.assertEqual(notice.count(self.root), 3)
 
     def test_c_header_in_sync_state_follows_the_move(self) -> None:
         _put(self.root, "sort_list.c")
@@ -246,7 +297,7 @@ class MigrateLayoutTests(unittest.TestCase):
             _Cfg(self.root),  # type: ignore[arg-type]
         )
         self.assertEqual(
-            notice, "moved 1 solutions into their exercise folders"
+            notice, "Python: moved 1 solution into its exercise folder"
         )
         self.assertTrue(
             os.path.isfile(os.path.join(self.root, name, name + ".py"))

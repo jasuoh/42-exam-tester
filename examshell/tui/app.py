@@ -1403,8 +1403,8 @@ class ExamShellApp(App[None]):
             getattr(self.cfg, "no_update_check", False)
         )
         self.push_screen(MenuScreen())
-        if self.start_notice:
-            self.notify(self.start_notice)
+        if self.start_notice:  # it can name files to sort out: stay longer
+            self.notify(self.start_notice, timeout=12)
         if self.start == "exam":
             self.push_screen(ExamScreen())
         elif self.start == "practice":
@@ -1768,7 +1768,7 @@ class ExamShellApp(App[None]):
         self.notify("Switched to %s" % self.label())
         moved = shell_common.migrate_layout(new_sh, self.cfg)
         if moved:
-            self.notify(moved)
+            self.notify(moved, timeout=12)
         if isinstance(self.screen, MenuScreen):
             self.screen.refresh_menu()
         elif isinstance(self.screen, SettingsScreen):

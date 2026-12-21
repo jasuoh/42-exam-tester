@@ -65,8 +65,10 @@ line-based menu with the same exam and practice.
 - **One folder per exercise, like the real exam:** your solution is
   `rendu/<exercise>/<exercise>.py` (C: `c_rendu/<exercise>/<exercise>.c`,
   with `list.h` beside it). Files from before this layout are moved into
-  their folders once, automatically, with a notice; a file left at the old
-  place fails with "move it into its folder".
+  their folders once, automatically, with a notice; a file whose folder
+  already holds one stays where it is and the notice names it — keep the
+  copy that is yours. A file left at the old place fails with "move it
+  into its folder".
 - **A checklist at exam start:** your file's path, push the whole folder
   after every exercise, save the file (turn on auto-save).
 - **A new exam starts from an empty `rendu/`:** earlier solutions to exam

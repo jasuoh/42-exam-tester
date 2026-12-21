@@ -14,7 +14,9 @@ below as a GitHub Release. Entries before 0.2.0 are grouped by date.
   every exercise, save the file — shown once when an exam starts or
   resumes, and again when grading finds no file.
 - **Automatic one-time move:** existing flat solutions go into their
-  exercise folders at start-up, with a notice; nothing is overwritten.
+  exercise folders at start-up, with a notice; nothing is overwritten. A
+  file whose folder already holds one stays where it is, and the notice
+  names it.
 - **Sync carries exercise folders:** update every device to 1.0.1 before
   syncing — older versions only know flat files.
 - **Command palette** (`ctrl+p`): the settings, Sync now, Feedback,
