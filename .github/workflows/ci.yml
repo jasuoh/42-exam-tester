@@ -108,7 +108,9 @@ jobs:
   # Kept minimal (no rich, no C compile pass, no lint) since its only job
   # is catching syntax/stdlib usage that 3.8 doesn't have.
   minimum-python-version:
-    runs-on: ubuntu-latest
+    # Pinned: setup-python has no 3.8 build for the newer Ubuntu images
+    # that ubuntu-latest points to.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
