@@ -59,5 +59,5 @@ otherwise, is yours.
 1: It fails on a string of spaces. It has no letter: the answer is False.
 2: Check for "no letters" after cleaning, not on the raw text.
 [default]
-1: Look at the failing text: once only letters are kept, is any left?
+1: Which text fails: mixed case, digits, no letter left? Try "Aa", "a1a".
 2: Letters only, any case; no letter left means nothing to compare: False.

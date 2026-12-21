@@ -39,7 +39,7 @@ to [3, 2, 1].
 ## Around the end
 ? Read from seat 2 in a list of 4 values. Which places do you read,
 ? in which order, and what comes after the last place?
-predict: (2 + 3) % 4 = 1
+predict: 5 % 4 = 1
 After the last place comes the first one again: the reading wraps
 round to the front.
 
@@ -54,8 +54,8 @@ i = 3    seat 1    Bo
 The remainder % does that wrap in one step, without a list being
 built for every seat.
 
-The subject forbids deque.rotate(), and the tester rejects every
-call named rotate, your own helper too.
+The tester rejects every call named rotate: deque.rotate() and
+your own helper too.
 see: wrapping-with-modulo
 
 ## Lengths, and nothing at all

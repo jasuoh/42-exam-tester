@@ -34,7 +34,8 @@ No window fits when k is larger than the list: the answer is []. The
 subject wants [] for an empty list and for a k of 0 or less, too.
 
 Those cases do not always fail loudly. A negative slice end counts
-from the back, so a k of -1 quietly gives windows of the wrong size.
+from the back, so a k of -1 gives a first window of the wrong size,
+[1, 2], then an empty one, and max() of that raises ValueError.
 A k of 0 gives windows of nothing, and max() of nothing raises
 ValueError. When k is larger than the list, n - k + 1 is 0 or less
 and a loop over it never runs: [] by luck, not by a check.

@@ -42,7 +42,7 @@ enough; same letters in the same amounts is the rule.
 ## Keeping the amounts
 ? What can hold each letter together with how often it occurs? And is
 ? there a way to keep every copy without counting at all?
-predict: sorted("cab") == ["a", "b", "c"] = True
+predict: len(sorted("llama")) = 5
 A dict from letter to count holds exactly that: count each side, and
 the amounts can be compared. Or sort: sorting keeps every copy, and
 puts the letters in one fixed order, so the order they came in no
@@ -60,11 +60,11 @@ see: counting-with-dicts
 
 ## hints
 [empty string]
-1: It fails on two empty strings. They are anagrams: the answer is True.
+1: It fails when a string is empty. "" and "" are True, "" and "ab" False.
 2: Nothing on both sides is the same letters, zero of each.
 [leading/trailing whitespace]
 1: It fails on strings with a space at one end. Spaces never count.
 2: Drop every space, at the ends and inside, before you compare.
 [default]
-1: Look at the failing pair: same letters, but one used more often?
+1: Look at the failing pair: what differs once case and spaces are gone?
 2: The idea: case and spaces go, then every letter counts, copies too.

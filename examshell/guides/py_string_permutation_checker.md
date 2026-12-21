@@ -5,7 +5,7 @@ concepts: counting-with-dicts
 ? "a b" and "ab"?
 Neither. The check is case-sensitive: "A" and "a" are two different
 characters. Spaces and punctuation count like any other character:
-"a b" has three of them, "ab" two. A permutation is the same
+"a b" has three characters, "ab" two. A permutation is the same
 characters, each as often, in any order, with nothing dropped first.
 
 ```
@@ -33,7 +33,7 @@ same characters in the same amounts.
 ## Same characters, same amounts
 ? What can hold each character together with how often it occurs?
 ? And is there a way to keep every copy without counting at all?
-predict: sorted("b!a") == ["!", "a", "b"] = True
+predict: sorted("b!a")[0] = "!"
 A dict from character to count: count each side, and the amounts can
 be compared. Or sort: sorting keeps every copy, puts the characters in
 one fixed order, and treats a space or a "!" like any letter.
@@ -53,5 +53,5 @@ see: counting-with-dicts
 1: It fails when a string is empty. "" and "" are True, "a" and "" False.
 2: Each character as often on both sides: "a" once against zero times.
 [default]
-1: Does your check treat "A" and "a", or a space, as anything but itself?
+1: Look at the failing pair: which character differs, in kind or count?
 2: Case counts, spaces count, and each character as often on both sides.

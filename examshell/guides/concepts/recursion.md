@@ -22,17 +22,13 @@ looked best and was not.
 
 So try every first coin. After it, what is left is the same question
 on a smaller amount, and the best first coin is the one whose rest
-is cheapest:
-
-```
-fewest(6)
-  first 4:  1 + fewest(2)    1 + 2   = 3
-  first 3:  1 + fewest(3)    1 + 1   = 2      the best
-  first 1:  1 + fewest(5)    1 + 2   = 3
-fewest(0) is 0: nothing left to pay, no coin
-```
+is cheapest. A 4 first leaves 2, which takes two more coins: three
+in all. A 3 first leaves 3, which one more coin pays: two in all,
+the best. A 1 first leaves 5, which takes two more, 4 and 1: three
+in all. The questions stop when nothing is left to pay, and that
+takes no coin.
 
 Trying everything grows fast: each extra step multiplies the calls.
 For short inputs that is still quick. The same smaller question also
-comes back again and again: fewest(2) is asked from 6 and from 5. A
+comes back again and again: the cost of 2 is asked from 6 and from 5. A
 dict that keeps each answer once it is known saves the repeats.

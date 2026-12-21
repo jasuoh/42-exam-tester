@@ -73,4 +73,4 @@ How you walk the lists and build the answer is yours.
 2: One list shares all its values with itself: once each, sorted.
 [default]
 1: Compare results: a value not in every list, one missing, a repeat, order?
-2: Every list must hold it, an empty one holds nothing; once each, sorted.
+2: Start from the first list, keep what every other holds; once, sorted.

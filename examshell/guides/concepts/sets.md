@@ -38,6 +38,3 @@ set() | {"tea"}        {'tea'}
 set([])                set()      an empty list gives an empty set
 bool(set())            False
 ```
-
-`&=`, `|=` and `-=` change the set on the left in place, like `+=`
-on a number.

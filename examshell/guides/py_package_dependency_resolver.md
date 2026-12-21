@@ -51,8 +51,8 @@ An empty dict has nothing to install: [] as well.
 
 ## Without TopologicalSorter
 ? The standard library has a sorter for exactly this. May you use it?
-No: the subject forbids TopologicalSorter, and the exam allows no
-import anyway. The order is yours to build.
+No: the tester rejects every call named TopologicalSorter, and the
+exam allows no import anyway. The order is yours to build.
 
 How you find what is ready at each moment, and how you notice that
 nothing is left to do, is yours.
