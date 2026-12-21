@@ -28,8 +28,8 @@ letter back to itself, -29 lands where -3 does. Python's % stays in 0
 to 25 for a negative number too, so a shift to the left needs no fix.
 
 ```
-(24 + 3) % 26      1       y is 24: three on is 1, b
-(2 - 5) % 26       23      c is 2: five back is 23, x
+y by 3     24, three on is 27, wrapped 1      b
+c by -5    2, five back is -3, wrapped 23     x
 ```
 see: wrapping-with-modulo
 
@@ -67,5 +67,5 @@ together, is yours.
 1: It fails with a negative shift. "a" shifted by -1 is "z".
 2: Wrap both ways: Python's % 26 stays in 0 to 25 for negatives too.
 [default]
-1: Find the first wrong character. Try "z" by 1, "Z" by 1 and "a" by 27.
+1: Find the first wrong character. Try "z" by 1, "Z" by 1 and "a" by 52.
 2: Count each letter from its own a or A, wrap with % 26, count back.

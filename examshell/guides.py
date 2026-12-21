@@ -317,5 +317,11 @@ def mark_guide_seen(exercise: str) -> None:
 
 
 def predict_ok(expected: str, answer: str) -> bool:
-    """Typed answers match loosely: trimmed, case-insensitive."""
-    return expected.strip().casefold() == answer.strip().casefold()
+    """Typed answers match loosely: trimmed, case-insensitive.  A
+    quoted string ("hI" or 'hI') is the exception: its case is the
+    point, so it matches exactly, in either quotes or none."""
+    want, got = expected.strip(), answer.strip()
+    if len(want) >= 2 and want[0] == want[-1] and want[0] in "\"'":
+        inner = want[1:-1]
+        return got in (inner, '"' + inner + '"', "'" + inner + "'")
+    return want.casefold() == got.casefold()

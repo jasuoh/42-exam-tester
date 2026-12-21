@@ -96,6 +96,13 @@ class GuideTests(unittest.TestCase):
         self.assertTrue(guides.predict_ok("False", " false "))
         self.assertFalse(guides.predict_ok("False", "true"))
 
+    def test_string_predicts_match_exactly_in_any_quotes(self) -> None:
+        self.assertTrue(guides.predict_ok('"hI"', "hI"))
+        self.assertTrue(guides.predict_ok('"hI"', "'hI'"))
+        self.assertTrue(guides.predict_ok('"hI"', ' "hI" '))
+        self.assertFalse(guides.predict_ok('"hI"', '"Hi"'))
+        self.assertFalse(guides.predict_ok('"hI"', "HI"))
+
     def test_concept_page(self) -> None:
         c = guides.parse_concept("n", "# Title\n\nbody\n  code\n")
         self.assertEqual((c.title, c.body), ("Title", ["body", "  code"]))

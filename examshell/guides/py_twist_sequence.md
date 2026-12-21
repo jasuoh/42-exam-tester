@@ -52,7 +52,7 @@ see: copies-and-aliasing
 
 ## hints
 [empty list]
-1: It fails on [], with k above 0. The answer is [].
+1: It fails on []. The answer is [], whatever k is.
 2: % len([]) divides by zero, and [] has no last value: answer it first.
 [zero]
 1: It fails with k = 0. The list must come back as it was.
