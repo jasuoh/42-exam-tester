@@ -1834,6 +1834,13 @@ class ExamShellApp(App[None]):
         # the other tester's folder too, e.g. RENDU while the app is on C
         dirs = dict(shell_common.sync_dirs(self.sh, self.cfg), **self.rendus)
         known = shell_common.sync_exercise_files()
+        # flat files there move into their folders before sync sees them;
+        # files left in place were already named at start-up
+        moved = shell_common.migrate_sync_folders(
+            self.sh, self.cfg, self.rendus, conflicts=False
+        )
+        if moved:
+            self.call_from_thread(self.notify, moved, timeout=12)
         try:
             if setup_url:
                 result = sync.setup(

@@ -654,6 +654,36 @@ class TuiSwitchAndSyncTests(_Isolated, unittest.IsolatedAsyncioTestCase):
             any("Settings (o)" in str(c) for c in notify.call_args_list)
         )
 
+    async def test_sync_key_migrates_every_folder_first(self) -> None:
+        """`s` on Python carries C's folder too: a flat C file there is
+        moved into its folder before sync looks at it."""
+        from examshell import sync
+
+        c_rendu = os.path.join(os.path.dirname(self.rendu), "c_rendu")
+        os.makedirs(c_rendu)
+        with open(os.path.join(c_rendu, "ft_strlen.c"), "w") as fh:
+            fh.write("mine")
+        seen: List[bool] = []
+
+        def fake_sync(*_args: Any, **_kwargs: Any) -> Any:
+            seen.append(os.path.isfile(os.path.join(c_rendu, "ft_strlen.c")))
+            raise sync.SyncError("offline")
+
+        app = tui_app.ExamShellApp(
+            py_shell, _cfg(self.rendu), rendus={"c_rendu": c_rendu}
+        )
+        with mock.patch.object(
+            sync, "is_configured", return_value=True
+        ), mock.patch.object(sync, "sync", side_effect=fake_sync):
+            async with app.run_test(size=(120, 36)) as pilot:
+                await pilot.press("s")
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+        self.assertEqual(seen, [False])
+        self.assertTrue(
+            os.path.isfile(os.path.join(c_rendu, "ft_strlen", "ft_strlen.c"))
+        )
+
 
 @unittest.skipUnless(HAVE_TEXTUAL, "Textual not installed (optional)")
 class TuiSettingsTests(_Isolated, unittest.IsolatedAsyncioTestCase):

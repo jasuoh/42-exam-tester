@@ -251,11 +251,19 @@ def solution_path(sh: Tester, ex_name: str, cfg: TesterConfig) -> str:
 
 
 def migrate_layout(sh: Tester, cfg: TesterConfig) -> Optional[str]:
-    """Move old flat solutions into their exercise folders (once; see
-    layout.migrate). Returns a one-line notice that names the tester and
-    any file left in place, or None if nothing moved and nothing is in
-    the way. Never raises: a folder we can't write to just keeps its
-    flat files."""
+    """Move this tester's old flat solutions into their exercise folders
+    (see migrate_folder)."""
+    return migrate_folder(sh, cfg.rendu)
+
+
+def migrate_folder(
+    sh: Tester, rendu: str, conflicts: bool = True
+) -> Optional[str]:
+    """Move old flat solutions in `rendu` into their exercise folders
+    (once; see layout.migrate). Returns a one-line notice that names the
+    tester and any file left in place (only with `conflicts`), or None
+    if nothing moved and nothing is in the way. Never raises: a folder
+    we can't write to just keeps its flat files."""
     from . import sync
 
     ext = sh.SOURCE_EXT
@@ -277,17 +285,17 @@ def migrate_layout(sh: Tester, cfg: TesterConfig) -> Optional[str]:
     tester = "C" if ext == ".c" else "Python"
     problem = ""
     try:
-        result = layout.migrate(cfg.rendu, names, ext, headers)
+        result = layout.migrate(rendu, names, ext, headers)
     except OSError as err:
         return "%s: couldn't move solutions into folders: %s" % (tester, err)
     try:
         if result.moved:
             sync.rename_seen(
-                cfg.rendu,
+                rendu,
                 {f: "%s/%s" % (f[: -len(ext)], f) for f in result.moved},
             )
         if result.headers or result.dropped:
-            sync.track_headers(cfg.rendu, result.headers, result.dropped)
+            sync.track_headers(rendu, result.headers, result.dropped)
     except OSError as err:
         problem = "couldn't update the sync state: %s" % err
     parts: List[str] = []
@@ -298,8 +306,8 @@ def migrate_layout(sh: Tester, cfg: TesterConfig) -> Optional[str]:
             else "moved %d solutions into their exercise folders"
             % len(result.moved)
         )
-    if result.conflicts:
-        parts.append(_left_in_place(cfg.rendu, result.conflicts, ext))
+    if result.conflicts and conflicts:
+        parts.append(_left_in_place(rendu, result.conflicts, ext))
     if problem:
         parts.append(problem)
     return "%s: %s" % (tester, "; ".join(parts)) if parts else None
@@ -327,6 +335,40 @@ def _left_in_place(rendu: str, names: Sequence[str], ext: str) -> str:
         "left in place: %s — keep the copy that is yours, delete the other"
         % where
     )
+
+
+def migrate_sync_folders(
+    sh: Tester,
+    cfg: TesterConfig,
+    rendus: Optional[Dict[str, str]] = None,
+    conflicts: bool = True,
+) -> Optional[str]:
+    """Migrate the other testers' folders that sync carries along with
+    this one (sync_dirs, `rendus` on top). Must run before any sync:
+    sync only sees <exercise>/<file>, so it would pull the repo's copy
+    into a folder whose flat file hasn't moved yet — and that file would
+    then stay behind as a conflict. This tester's own folder is migrated
+    at start-up (migrate_layout)."""
+    dirs = dict(sync_dirs(sh, cfg), **(rendus or {}))
+    notices: List[str] = []
+    for slot, folder in sorted(dirs.items()):
+        if slot == sh.SYNC_SLOT:
+            continue
+        notice = migrate_folder(tester_for_slot(slot), folder, conflicts)
+        if notice:
+            notices.append(notice)
+    return "\n".join(notices) or None
+
+
+def tester_for_slot(slot: str) -> Tester:
+    """The tester module whose solutions sync keeps in `slot`."""
+    if slot == "c_rendu":
+        from c_exam import examshell as c_shell
+
+        return c_shell
+    from . import examshell as py_shell
+
+    return py_shell
 
 
 def record(
@@ -1464,6 +1506,9 @@ def run_sync(
     """--sync / --sync-setup URL. Returns a process exit code."""
     from . import settings, sync
 
+    moved = migrate_sync_folders(sh, cfg)
+    if moved:
+        ui.note(moved)
     # No spinner: git may need to ask for a password / key passphrase.
     ui.info(
         "syncing with %s …"

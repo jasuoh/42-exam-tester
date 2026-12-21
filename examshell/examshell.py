@@ -845,15 +845,11 @@ def run_tui_on_last_exam(
         k: getattr(cfg, k, None)
         for k in ("relaxed", "time_limit", "blind", "no_update_check")
     }
+    # c_rendu/ was migrated with every folder sync carries (main())
     c_cfg = c_shell.default_config(**keep)
-    c_notice = shell_common.migrate_layout(c_shell, c_cfg)
     # --rendu is Python's folder: kept for a later switch back to Python
     return shell_common.run_tui(
-        c_shell,
-        c_cfg,
-        args,
-        rendus={SYNC_SLOT: cfg.rendu},
-        notice="\n".join(n for n in (notice, c_notice) if n) or None,
+        c_shell, c_cfg, args, rendus={SYNC_SLOT: cfg.rendu}, notice=notice
     )
 
 
@@ -1041,6 +1037,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0 if grade_all(cfg) else 1
 
     os.makedirs(cfg.rendu, exist_ok=True)
+    # Sync carries the other tester's folder too: its flat files must
+    # move into their folders before sync runs (migrate_sync_folders).
+    other = shell_common.migrate_sync_folders(_SH, cfg)
+    if other and not args.tui:
+        ui.note(other)
+    notice = "\n".join(n for n in (notice, other) if n) or None
     # An interactive session: with auto-sync on (--auto-sync on), pull the
     # other device's progress first and push this one's when it ends.
     shell_common.auto_sync(_SH, cfg, "start")
@@ -1067,6 +1069,9 @@ def run_interactive(
         code = run_tui_on_last_exam(args, cfg, notice)
         if code is not None:
             return code
+        # no app here: the migration notice goes to the line-based UI
+        for line in (notice or "").splitlines():
+            ui.note(line)
 
     if args.exam:
         exam_mode(cfg)

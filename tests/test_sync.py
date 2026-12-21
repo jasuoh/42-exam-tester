@@ -656,6 +656,121 @@ class SyncTests(unittest.TestCase):
             )
 
 
+@unittest.skipUnless(HAVE_GIT, "git not installed")
+class StartupMigrationTests(unittest.TestCase):
+    """The first `make` after updating: this device pushed flat files with
+    an older ExamShell, and both testers' folders still hold them. Every
+    folder sync carries must be migrated before sync runs — else sync
+    pulls the repo's (unfolded) copy into the folder first and the flat
+    file stays behind as a conflict."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.url = os.path.join(tmp.name, "remote.git")
+        subprocess.run(["git", "init", "-q", "--bare", self.url], check=True)
+        # the working directory holds rendu/ and c_rendu/, like `make`
+        work = os.path.join(tmp.name, "work")
+        os.makedirs(work)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(work)
+        self.data = os.path.join(tmp.name, "home")
+        os.makedirs(self.data)
+        from examshell import settings, stats
+
+        for module, name, value in (
+            (settings, "DATA_DIR", self.data),
+            (settings, "CONFIG_PATH", os.path.join(self.data, "config.json")),
+            (stats, "DATA_DIR", self.data),
+            (stats, "STATS_PATH", os.path.join(self.data, "stats.jsonl")),
+            (session_store, "DATA_DIR", self.data),
+        ):
+            patcher = mock.patch.object(module, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        with open(os.path.join(self.data, "config.json"), "w") as fh:
+            json.dump({"auto_sync": True}, fh)
+        self.dirs = {"rendu": "rendu", "c_rendu": "c_rendu"}
+        sync.setup(self.url, self.data, self.dirs, exercise_files=KNOWN)
+
+    def old_push(self, slot: str, name: str) -> None:
+        """What the older ExamShell on this device pushed: a flat file in
+        the repo (old content) and a flat key in the local sync state; the
+        local flat copy has newer, unpushed work."""
+        hand = os.path.join(os.path.dirname(self.url), "hand")
+        subprocess.run(
+            ["git", "clone", "-q", "-b", sync.BRANCH, self.url, hand],
+            check=True,
+        )
+        rel = "solutions/%s/%s" % (slot, name)
+        os.makedirs(os.path.dirname(os.path.join(hand, rel)))
+        with open(os.path.join(hand, rel), "w") as fh:
+            fh.write("/* old */")
+        with open(os.path.join(hand, sync.MANIFEST)) as fh:
+            manifest = json.load(fh)
+        manifest.setdefault("solutions", {})[slot + "/" + name] = 1000
+        with open(os.path.join(hand, sync.MANIFEST), "w") as fh:
+            json.dump(manifest, fh)
+        git = ["git", "-C", hand, "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(git + ["add", "-A"], check=True)
+        subprocess.run(git + ["commit", "-q", "-m", "old"], check=True)
+        subprocess.run(
+            git + ["push", "-q", "origin", "HEAD:" + sync.BRANCH], check=True
+        )
+        local = os.path.join(self.dirs[slot], name)
+        with open(local, "w") as fh:
+            fh.write("/* newest local work */")
+        os.utime(local, (2000, 2000))
+        with open(
+            os.path.join(self.dirs[slot], sync.SOLUTION_STATE), "w"
+        ) as fh:
+            json.dump({"seen": [name], "removed": {}}, fh)
+
+    def assert_migrated(self, slot: str, ex: str, ext: str) -> None:
+        folder = self.dirs[slot]
+        self.assertFalse(os.path.exists(os.path.join(folder, ex + ext)))
+        with open(os.path.join(folder, ex, ex + ext)) as fh:
+            self.assertEqual(fh.read(), "/* newest local work */")
+        with open(
+            os.path.join(
+                sync.repo_dir(self.data), "solutions", slot, ex, ex + ext
+            )
+        ) as fh:
+            self.assertEqual(fh.read(), "/* newest local work */")
+
+    def run_main(self, main: Any, argv: List[str]) -> None:
+        import contextlib
+        import io
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main(argv), 0)
+
+    def test_python_start_migrates_c_rendu_before_auto_sync(self) -> None:
+        from examshell import examshell as py_shell
+
+        self.old_push("c_rendu", "ft_strlen.c")
+        with mock.patch.object(py_shell, "run_interactive", return_value=0):
+            self.run_main(py_shell.main, ["--no-rich", "--no-color"])
+        self.assert_migrated("c_rendu", "ft_strlen", ".c")
+
+    def test_c_start_migrates_rendu_before_auto_sync(self) -> None:
+        from c_exam import examshell as c_shell
+
+        self.old_push("rendu", "py_inter.py")
+        with mock.patch.object(
+            c_shell, "run_interactive", return_value=0
+        ), mock.patch.object(shutil, "which", return_value="/bin/cc"):
+            self.run_main(c_shell.main, ["--no-rich", "--no-color"])
+        self.assert_migrated("rendu", "py_inter", ".py")
+
+    def test_sync_flag_migrates_the_other_folder_first(self) -> None:
+        from examshell import examshell as py_shell
+
+        self.old_push("c_rendu", "ft_strlen.c")
+        self.run_main(py_shell.main, ["--sync", "--no-rich", "--no-color"])
+        self.assert_migrated("c_rendu", "ft_strlen", ".c")
+
+
 class DataDirTests(unittest.TestCase):
     def test_examshell_home_moves_the_data_dir(self) -> None:
         target = tempfile.mkdtemp()

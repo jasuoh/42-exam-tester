@@ -919,6 +919,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0 if grade_all(cfg) else 1
 
     os.makedirs(cfg.rendu, exist_ok=True)
+    # Sync carries the other tester's folder too: its flat files must
+    # move into their folders before sync runs (migrate_sync_folders).
+    other = shell_common.migrate_sync_folders(_SH, cfg)
+    if other and not args.tui:
+        ui.note(other)
+    notice = "\n".join(n for n in (notice, other) if n) or None
     # An interactive session: with auto-sync on (--auto-sync on), pull the
     # other device's progress first and push this one's when it ends.
     shell_common.auto_sync(_SH, cfg, "start")
@@ -937,6 +943,9 @@ def run_interactive(
         code = shell_common.run_tui(_SH, cfg, args, notice=notice)
         if code is not None:
             return code
+        # no app here: the migration notice goes to the line-based UI
+        for line in (notice or "").splitlines():
+            ui.note(line)
 
     if args.exam:
         exam_mode(cfg)
