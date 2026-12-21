@@ -33,16 +33,20 @@ The first one you meet. Taking an earlier match never hurts: it
 leaves more of big for the rest of small. Here the first t (index 2)
 leaves "ato" to look for the o in; the later t would leave only "o".
 
-That gives one position in big that only ever moves forward. find()
+So the search in big never goes back: each character of small is
+looked for after the place where the one before it was found. find()
 can start looking at a given index, and gives -1 when there is
 nothing left to find.
 
 ```
 small "cat", big "chart"
-c   found at 0    go on from 1
-a   found at 2    go on from 3
+c   found at 0
+a   found at 2
 t   found at 4    every character found
 ```
+
+Of the two-pointers page only this part applies: an index that only
+moves forward. Nothing here is sorted.
 see: two-pointers
 
 ## When one side runs out
@@ -59,7 +63,7 @@ yours.
 
 ## hints
 [empty string]
-1: It fails on an empty string. "" is hidden in every string, even "".
+1: It fails on an empty string. "" hides in any string; nothing else in "".
 2: Nothing to find cannot fail; check code that reads small[0] or big[0].
 [default]
 1: Does your check keep the order, and use each character of big once?

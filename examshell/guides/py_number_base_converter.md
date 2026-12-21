@@ -87,5 +87,5 @@ is yours.
 1: It fails on a number with a space around it. The answer is "ERROR".
 2: Only digits and one leading "-" are allowed; int() accepts far more.
 [default]
-1: Did you answer "ERROR" for a valid number, or a value for a bad one?
-2: The ideas: digits below from_base, both bases in 2..36, "0" and "-0".
+1: It fails on input int() reads but the subject rejects, like a "+" sign.
+2: int() lets "+", "_" and "0x" through: check every digit yourself.

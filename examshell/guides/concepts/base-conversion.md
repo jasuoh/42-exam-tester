@@ -39,16 +39,5 @@ divmod(16, 5)     (3, 1)      then 1
 divmod(3, 5)      (0, 3)      then 3, and nothing is left: "312"
 ```
 
-The same in base 2:
-
-```python
-n = 13
-bits = ""
-while n > 0:
-    n, r = divmod(n, 2)
-    bits = str(r) + bits
-# bits == "1101"
-```
-
-A loop like this never runs for 0, and writes nothing: zero needs to
-be thought about on its own.
+A loop that divides while the number is above 0 never runs for 0,
+and writes nothing: zero needs to be thought about on its own.
