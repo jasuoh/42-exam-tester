@@ -4,9 +4,9 @@ concepts: tuple-comparison, stable-sort, sorting-by-hand
 ? Four rules. Which one decides first, and when do the others even
 ? get a say?
 Length decides first. Only words of the same length go on to the
-second rule, the word compared ignoring case. Only words still tied
-after that reach the vowels, and only words tied on everything fall
-back to rule 4: they stay in input order.
+second rule. Only words still tied after that reach the third, and
+only words tied on everything fall back to rule 4: they stay in input
+order.
     "fig" vs "melon"     length decides
     "fig" vs "Ant"       same length, the word decides
     "kiwi" vs "KIWI"     tied on every rule: input order decides
@@ -20,8 +20,8 @@ that differs decides; later items only count on a tie.
     (2, 9) < (3, 0)        True    2 < 3 decides, 9 is never looked at
     (3, "b") < (3, "a")    False   tie on 3, then "b" > "a"
     (3, "a") < (3, "a")    False   equal is not smaller
-Turn what the rules look at into one tuple per word, and one `<`
-applies every rule in order. Which values go into it, in which order?
+One tuple per word, the rules in order, and a single `<` applies them
+all. Which values go into it, and how do you get each one from a word?
 see: tuple-comparison
 
 ## Is the third key needed?
@@ -52,8 +52,8 @@ see: stable-sort
 1: It fails on an empty list. The answer is an empty list, not an error.
 2: A loop over no words never runs; check code that reads the first word.
 [single element]
-1: It fails on a list with one word in it, the empty string.
-2: An empty word has length 0 and no first letter; one word is sorted already.
+1: It fails on a list with one word in it, maybe the empty string.
+2: One word is sorted already; an empty word has no first letter to read.
 [default]
 1: Find the first two words out of order. Which rule should decide them?
-2: One tuple per word holds every rule; a stable sort keeps ties in order.
+2: The ideas here: comparing tuples, and a sort that never swaps equals.

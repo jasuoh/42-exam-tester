@@ -12,7 +12,7 @@ subject forbids it.
 ## Two lists, two indices
 ? How do you remember what you have already taken, without changing
 ? the input lists?
-One index per list, pointing at that list's current front. Taking a
+One index for each list, pointing at its current front. Taking a
 value moves only its own list's index, one step forward.
     a = [1, 4, 9]    i = 1    front of a: 4
     b = [2, 3]       j = 0    front of b: 2
@@ -34,10 +34,10 @@ no smaller than anything you took.
 ? What if a list is empty from the start? What if there are five
 ? lists, or none at all?
 An empty list is one that has run out before you begin: the rule from
-the last step covers it, no special case needed. For more than two
-lists there are two ways: one index per list, and each round look at
-every front that is still there; or merge two lists, then merge the
-result with the next one. No lists at all merge into an empty list.
+the last step covers it, no special case needed. No lists at all merge
+into an empty list.
+And five lists instead of two: what does your two-index idea turn
+into? That choice is yours.
 
 ## hints
 [empty list]
@@ -48,4 +48,4 @@ result with the next one. No lists at all merge into an empty list.
 2: An empty list has no front: compare an index with its length first.
 [default]
 1: Compare with the expected result: is a value missing, doubled or late?
-2: Take the smallest front and advance only that list's index; skip nothing.
+2: Two pointers: which index moves after a take, and when a list drops out.

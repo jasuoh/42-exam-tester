@@ -6,7 +6,7 @@ bubbled to the end; after n - 1 passes the list is sorted.
 
     [5, 1, 4, 2]
     pass 1:  [1, 5, 4, 2]  [1, 4, 5, 2]  [1, 4, 2, 5]
-    pass 2:  [1, 4, 2, 5]  [1, 2, 4, 5]
+    pass 2:  1, 4 ok       [1, 2, 4, 5]
     pass 3:  no swap
 
     nums = [5, 1, 4, 2]
@@ -24,10 +24,4 @@ value and moves it left past every value greater than it.
     [1, 2, 4, 5 |]      2 moved past 5 and 4
 
 Both are stable while the comparison is a strict `>`, and both take
-about n * n steps: plenty fast for exam-sized lists. Both change the
-list in place, so copy it first (list(nums)) when the caller's list
-must stay as it was.
-
-Only one line knows what "in the wrong order" means: the comparison.
-The loops around it never change. What would you compare to sort
-something other than plain numbers?
+about n * n steps: plenty fast for exam-sized lists.

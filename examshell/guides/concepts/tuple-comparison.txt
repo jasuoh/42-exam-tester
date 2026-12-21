@@ -16,11 +16,11 @@ tuples then applies every rule, in order, with no if/elif chain.
 
 Strings inside a tuple compare the same way, character by character,
 by their code. Uppercase letters come before lowercase ones in ASCII,
-so "B" < "a". When case must not matter, compare lowercase copies:
+so "B" < "a". When case must not matter, the value you compare has
+to be one in which case is gone.
 
     "B" < "a"               True
     "b" < "a"               False
-    "B".lower() < "a"       False
 
 Lists compare like tuples. Values that cannot be compared with each
 other, such as a number and a string, raise TypeError, so keep the
