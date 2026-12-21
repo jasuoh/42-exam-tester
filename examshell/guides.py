@@ -1,0 +1,212 @@
+# -*- coding: utf-8 -*-
+"""
+guides.py  ·  loader for the plain-text Learn guides and concept pages
+
+A guide (examshell/guides/<exercise>.txt) is a few steps — a question,
+then a body revealed on space, an optional ``predict:`` — and a closing
+``## hints`` block with the two-rung ladder.  Concept pages live in
+guides/concepts/<name>.txt.  Pure parsing, no UI; see the format below.
+
+    concepts: tuple-comparison, sorting-by-hand
+
+    ## What does it really ask?
+    ? question line(s), shown first
+    body lines (indented lines are code, kept verbatim)
+    predict: (3, "b") < (3, "a") = False
+    see: sorting-by-hand
+
+    ## hints
+    [default]
+    1: where it fails
+    2: which idea it touches
+"""
+from __future__ import annotations
+
+import os
+import re
+from typing import Dict, List, NamedTuple, Optional, Tuple
+
+GUIDES_DIR = os.path.join(os.path.dirname(__file__), "guides")
+CONCEPTS_DIR = os.path.join(GUIDES_DIR, "concepts")
+
+_DIRECTIVE = re.compile(r"^[a-z_]+:")
+_RUNG = re.compile(r"^(\d+):\s*(.*)$")
+
+
+class GuideError(ValueError):
+    """A malformed guide; the message names the file and the line."""
+
+
+class Step(NamedTuple):
+    title: str
+    question: List[str]
+    body: List[str]
+    predict: Optional[Tuple[str, str]]
+    see: List[str]
+
+
+class Guide(NamedTuple):
+    exercise: str
+    concepts: List[str]
+    steps: List[Step]
+    hints: Dict[str, List[str]]  # label -> rungs in order
+
+
+class Concept(NamedTuple):
+    name: str
+    title: str
+    body: List[str]
+
+
+class _StepDraft:
+    """A step being read: question first, then body."""
+
+    def __init__(self, title: str) -> None:
+        self.title = title
+        self.question: List[str] = []
+        self.body: List[str] = []
+        self.predict: Optional[Tuple[str, str]] = None
+        self.see: List[str] = []
+
+    def done(self) -> Step:
+        body = list(self.body)
+        while body and not body[-1].strip():
+            body.pop()
+        return Step(self.title, self.question, body, self.predict,
+                    self.see)
+
+
+def parse_guide(exercise: str, text: str) -> Guide:
+    """Parse a guide; raise GuideError naming ``<exercise>.txt:line``."""
+    name = exercise + ".txt"
+
+    def fail(no: int, msg: str) -> GuideError:
+        return GuideError("%s:%d: %s" % (name, no, msg))
+
+    concepts: List[str] = []
+    steps: List[Step] = []
+    hints: Dict[str, List[str]] = {}
+    cur: Optional[_StepDraft] = None
+    cur_no = 0
+    in_hints = False
+    label: Optional[str] = None
+    seen_content = False
+
+    def close(no: int) -> None:
+        if cur is not None:
+            if not cur.question:
+                raise fail(cur_no, "step %r has no '? ' question line"
+                           % cur.title)
+            steps.append(cur.done())
+
+    for no, raw in enumerate(text.splitlines(), 1):
+        line = raw.rstrip()
+        if in_hints:
+            if not line.strip():
+                continue
+            if line.startswith("## "):
+                raise fail(no, "'## hints' must be the last section")
+            if line.startswith("[") and line.endswith("]"):
+                label = line[1:-1].strip()
+                if not label or label in hints:
+                    raise fail(no, "empty or repeated hint label")
+                hints[label] = []
+                continue
+            m = _RUNG.match(line)
+            if m is None:
+                raise fail(no, "expected '[label]' or '1: text' in hints")
+            if label is None:
+                raise fail(no, "hint rung before any [label]")
+            if int(m.group(1)) != len(hints[label]) + 1:
+                raise fail(no, "hint rungs must count 1, 2, ... in order")
+            hints[label].append(m.group(2))
+            continue
+
+        if line.startswith("## "):
+            title = line[3:].strip()
+            if title.casefold() == "hints":
+                close(no)
+                cur = None
+                in_hints = True
+                continue
+            close(no)
+            cur, cur_no = _StepDraft(title), no
+            seen_content = True
+            continue
+
+        if cur is None:
+            if not line.strip():
+                continue
+            if line.startswith("concepts:") and not seen_content:
+                concepts = [c.strip() for c in line[9:].split(",")
+                            if c.strip()]
+                seen_content = True
+                continue
+            raise fail(no, "text outside a '## ' step")
+
+        if line.startswith(" "):
+            cur.body.append(line)  # code, verbatim
+        elif line.startswith("? ") or line == "?":
+            if cur.body or cur.predict or cur.see:
+                raise fail(no, "'? ' question lines must come first")
+            cur.question.append(line[2:])
+        elif line.startswith("predict:"):
+            expr, sep, ans = line[8:].strip().rpartition(" = ")
+            if not sep or not expr.strip() or not ans.strip():
+                raise fail(no, "predict needs '<expr> = <answer>'")
+            if cur.predict is not None:
+                raise fail(no, "only one predict per step")
+            cur.predict = (expr.strip(), ans.strip())
+        elif line.startswith("see:"):
+            ref = line[4:].strip()
+            if not ref:
+                raise fail(no, "see: needs a concept name")
+            cur.see.append(ref)
+        elif _DIRECTIVE.match(line):
+            raise fail(no, "unknown directive %r"
+                       % line.split(":", 1)[0])
+        elif line.strip() or cur.body:
+            cur.body.append(line)  # prose; leading blanks are dropped
+
+    close(len(text.splitlines()))
+    if not steps:
+        raise GuideError("%s:1: no steps" % name)
+    return Guide(exercise, concepts, steps, hints)
+
+
+def parse_concept(name: str, text: str) -> Concept:
+    """A concept page: ``# Title`` on line 1, then plain text."""
+    lines = text.splitlines()
+    if not lines or not lines[0].startswith("# "):
+        raise GuideError("%s.txt:1: first line must be '# <Title>'" % name)
+    body = lines[1:]
+    while body and not body[0].strip():
+        body.pop(0)
+    while body and not body[-1].strip():
+        body.pop()
+    return Concept(name, lines[0][2:].strip(), [b.rstrip() for b in body])
+
+
+def _read(path: str) -> Optional[str]:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+    except FileNotFoundError:
+        return None
+
+
+def load_guide(exercise: str) -> Optional[Guide]:
+    """The exercise's guide, or None when it has no file."""
+    text = _read(os.path.join(GUIDES_DIR, exercise + ".txt"))
+    return None if text is None else parse_guide(exercise, text)
+
+
+def load_concept(name: str) -> Optional[Concept]:
+    """A concept page, or None when it has no file."""
+    text = _read(os.path.join(CONCEPTS_DIR, name + ".txt"))
+    return None if text is None else parse_concept(name, text)
+
+
+def predict_ok(expected: str, answer: str) -> bool:
+    """Typed answers match loosely: trimmed, case-insensitive."""
+    return expected.strip().casefold() == answer.strip().casefold()
