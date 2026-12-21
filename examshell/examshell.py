@@ -17,8 +17,8 @@ A practice tester in the style of the real examshell / moulinette.
     python3 -m examshell --rank 04       # the Rank 04 pool instead
     python3 -m examshell --help          # every flag
 
-Put your solution in `rendu/<exercise_name>.py` and define the required
-function. The folder is created for you.
+Put your solution in `rendu/<exercise_name>/<exercise_name>.py` and define
+the required function. The folder is created for you.
 
 Which rank is active decides the exercise bank, the number of levels and
 the tag this student's stats/saved exam/reports are filed under — see
@@ -35,7 +35,7 @@ import sys
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from . import grader, ranks, settings, shell_common, ui
+from . import grader, layout, ranks, settings, shell_common, ui
 from ._types import Exercise
 
 # Used by the shared flow (examshell/shell_common.py), not here — kept
@@ -395,11 +395,12 @@ def _sample_cases(
 
 
 def write_stub(ex_name: str, cfg: Config) -> Tuple[bool, str, str]:
-    """Create rendu/<ex>.py with the required signature(s). Never overwrites.
+    """Create rendu/<ex>/<ex>.py with the required signature(s); never
+    overwrites.
     Returns (ok, kind, message) — kind names the ui function to report it
     with ("success" / "warn" / "error"); nothing is printed here."""
     ex = ALL_EXERCISES[ex_name]
-    path = os.path.join(cfg.rendu, ex_name + ".py")
+    path = layout.exercise_path(cfg.rendu, ex_name, ".py")
     if os.path.exists(path):
         return False, "warn", "%s already exists — not touching it" % path
     parts = grader.parts_of(ex)
@@ -462,7 +463,7 @@ def write_stub(ex_name: str, cfg: Config) -> Tuple[bool, str, str]:
             **shared,
         )
     try:
-        os.makedirs(cfg.rendu, exist_ok=True)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(body)
     except OSError as exc:
@@ -827,7 +828,7 @@ def list_ranks() -> None:
 
 
 def run_tui_on_last_exam(
-    args: argparse.Namespace, cfg: Config
+    args: argparse.Namespace, cfg: Config, notice: Optional[str] = None
 ) -> Optional[int]:
     """`make` opens on the C exam when that's the one the full-screen
     app was switched to last — unless --rank (or a Python exercise to
@@ -837,19 +838,18 @@ def run_tui_on_last_exam(
         or args.practice
         or settings.load_config().get("tester") != "c"
     ):
-        return shell_common.run_tui(_SH, cfg, args)
+        return shell_common.run_tui(_SH, cfg, args, notice=notice)
     from c_exam import examshell as c_shell
 
     keep = {
         k: getattr(cfg, k, None)
         for k in ("relaxed", "time_limit", "blind", "no_update_check")
     }
+    # c_rendu/ was migrated with every folder sync carries (main())
+    c_cfg = c_shell.default_config(**keep)
     # --rendu is Python's folder: kept for a later switch back to Python
     return shell_common.run_tui(
-        c_shell,
-        c_shell.default_config(**keep),
-        args,
-        rendus={SYNC_SLOT: cfg.rendu},
+        c_shell, c_cfg, args, rendus={SYNC_SLOT: cfg.rendu}, notice=notice
     )
 
 
@@ -942,6 +942,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     # Without --rank, the rank picked last (rank_menu(), the full-screen
     # app) — except for --check, where no --rank means every rank.
     use_rank(args.rank or (None if args.check else saved_rank()))
+    notice = shell_common.migrate_layout(_SH, cfg)
+    if notice and not args.tui:
+        ui.note(notice)
 
     if args.save_config:
         ok = settings.save_config(
@@ -1034,11 +1037,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0 if grade_all(cfg) else 1
 
     os.makedirs(cfg.rendu, exist_ok=True)
+    # Sync carries the other tester's folder too: its flat files must
+    # move into their folders before sync runs (migrate_sync_folders).
+    other = shell_common.migrate_sync_folders(_SH, cfg)
+    if other and not args.tui:
+        ui.note(other)
+    notice = "\n".join(n for n in (notice, other) if n) or None
     # An interactive session: with auto-sync on (--auto-sync on), pull the
     # other device's progress first and push this one's when it ends.
     shell_common.auto_sync(_SH, cfg, "start")
     try:
-        return run_interactive(args, cfg)
+        return run_interactive(args, cfg, notice)
     finally:
         shell_common.auto_sync(_SH, cfg, "end")
 
@@ -1048,16 +1057,21 @@ def saved_rank() -> Optional[str]:
     return ranks.normalize(settings.load_config().get("rank"))
 
 
-def run_interactive(args: argparse.Namespace, cfg: Config) -> int:
+def run_interactive(
+    args: argparse.Namespace, cfg: Config, notice: Optional[str] = None
+) -> int:
     """The modes that keep the student in a session: full-screen app, exam,
     practice, training, drill, or the menu."""
     if args.rank:
         # an explicit `--rank 04` is the exam picked last, too
         settings.remember_exam("py" + RANK.id)
     if args.tui:
-        code = run_tui_on_last_exam(args, cfg)
+        code = run_tui_on_last_exam(args, cfg, notice)
         if code is not None:
             return code
+        # no app here: the migration notice goes to the line-based UI
+        for line in (notice or "").splitlines():
+            ui.note(line)
 
     if args.exam:
         exam_mode(cfg)

@@ -55,6 +55,7 @@ from typing import (
     List,
     Optional,
     Sequence,
+    Set,
     Tuple,
     TypeVar,
     Union,
@@ -63,6 +64,7 @@ from typing import (
 
 from . import (
     hints,
+    layout,
     session_store,
     stats,
     ui,
@@ -245,7 +247,134 @@ def hide_advanced_flags(parser: argparse.ArgumentParser) -> None:
 
 
 def solution_path(sh: Tester, ex_name: str, cfg: TesterConfig) -> str:
-    return os.path.join(cfg.rendu, ex_name + sh.SOURCE_EXT)
+    return layout.exercise_path(cfg.rendu, ex_name, sh.SOURCE_EXT)
+
+
+def migrate_layout(sh: Tester, cfg: TesterConfig) -> Optional[str]:
+    """Move this tester's old flat solutions into their exercise folders
+    (see migrate_folder)."""
+    return migrate_folder(sh, cfg.rendu)
+
+
+def migrate_folder(
+    sh: Tester, rendu: str, conflicts: bool = True
+) -> Optional[str]:
+    """Move old flat solutions in `rendu` into their exercise folders
+    (once; see layout.migrate). Returns a one-line notice that names the
+    tester and any file left in place (only with `conflicts`), or None
+    if nothing moved and nothing is in the way. Never raises: a folder
+    we can't write to just keeps its flat files."""
+    from . import sync
+
+    ext = sh.SOURCE_EXT
+    names: Dict[str, Any] = dict(sh.ALL_EXERCISES)
+    headers: Dict[str, str] = {}
+    if ext == ".c":
+        from c_exam import grader as c_grader
+
+        for name, ex in names.items():
+            header = c_grader.header_filename(ex)
+            if header:
+                headers[name] = header
+    else:
+        # ranks 03/04/05 share one rendu/: every rank's files move
+        from . import ranks
+
+        for rank_id in ranks.CHOICES:
+            names.update(ranks.get(rank_id).all_exercises())
+    tester = "C" if ext == ".c" else "Python"
+    problem = ""
+    try:
+        result = layout.migrate(rendu, names, ext, headers)
+    except OSError as err:
+        return "%s: couldn't move solutions into folders: %s" % (tester, err)
+    try:
+        # every flat name of an exercise, moved now or gone already (a
+        # pending archive or deletion); a flat file left in place keeps
+        # its name, it isn't the folder file
+        sync.rename_seen(
+            rendu,
+            {
+                n + ext: "%s/%s%s" % (n, n, ext)
+                for n in names
+                if n + ext not in result.conflicts
+            },
+        )
+        if result.headers or result.dropped:
+            sync.track_headers(rendu, result.headers, result.dropped)
+    except OSError as err:
+        problem = "couldn't update the sync state: %s" % err
+    parts: List[str] = []
+    if result.moved:
+        parts.append(
+            "moved 1 solution into its exercise folder"
+            if len(result.moved) == 1
+            else "moved %d solutions into their exercise folders"
+            % len(result.moved)
+        )
+    if result.conflicts and conflicts:
+        parts.append(_left_in_place(rendu, result.conflicts, ext))
+    if problem:
+        parts.append(problem)
+    return "%s: %s" % (tester, "; ".join(parts)) if parts else None
+
+
+# flat files named in a "left in place" notice before "and N more"
+LEFT_IN_PLACE_SHOWN = 3
+
+
+def _left_in_place(rendu: str, names: Sequence[str], ext: str) -> str:
+    """Name the flat files a migration couldn't move — the student has
+    to pick which copy is theirs, so the notice must say which."""
+    flat = [os.path.join(rendu, n) for n in names]
+    if len(flat) == 1:
+        where = "%s (%s already exists)" % (
+            flat[0],
+            layout.exercise_path(rendu, names[0][: -len(ext)], ext),
+        )
+    else:
+        where = ", ".join(flat[:LEFT_IN_PLACE_SHOWN])
+        if len(flat) > LEFT_IN_PLACE_SHOWN:
+            where += " and %d more" % (len(flat) - LEFT_IN_PLACE_SHOWN)
+        where += " (their folder already holds the file)"
+    return (
+        "left in place: %s — keep the copy that is yours, delete the other"
+        % where
+    )
+
+
+def migrate_sync_folders(
+    sh: Tester,
+    cfg: TesterConfig,
+    rendus: Optional[Dict[str, str]] = None,
+    conflicts: bool = True,
+) -> Optional[str]:
+    """Migrate the other testers' folders that sync carries along with
+    this one (sync_dirs, `rendus` on top). Must run before any sync:
+    sync only sees <exercise>/<file>, so it would pull the repo's copy
+    into a folder whose flat file hasn't moved yet — and that file would
+    then stay behind as a conflict. This tester's own folder is migrated
+    at start-up (migrate_layout)."""
+    dirs = dict(sync_dirs(sh, cfg), **(rendus or {}))
+    notices: List[str] = []
+    for slot, folder in sorted(dirs.items()):
+        if slot == sh.SYNC_SLOT:
+            continue
+        notice = migrate_folder(tester_for_slot(slot), folder, conflicts)
+        if notice:
+            notices.append(notice)
+    return "\n".join(notices) or None
+
+
+def tester_for_slot(slot: str) -> Tester:
+    """The tester module whose solutions sync keeps in `slot`."""
+    if slot == "c_rendu":
+        from c_exam import examshell as c_shell
+
+        return c_shell
+    from . import examshell as py_shell
+
+    return py_shell
 
 
 def record(
@@ -302,20 +431,22 @@ def exam_config(sh: Tester, cfg: _Config) -> _Config:
 
 
 def archive_exam_solutions(sh: Tester, cfg: TesterConfig) -> Optional[str]:
-    """Move every solution to an exam exercise out of cfg.rendu into
-    <rendu>/archive/<now>/ — a new folder each time, so every exam's work
-    stays together. Practice-only files are left alone. Returns the folder,
-    or None if there was nothing to move. The archive is a subdirectory, so
-    grading and sync (both top-level only) skip it."""
+    """Move the folder of every exam exercise out of cfg.rendu into
+    <rendu>/archive/<now>/<exercise>/ — a new stamp folder each time, so
+    every exam's work stays together. Practice-only folders are left
+    alone. Returns the stamp folder, or None if there was nothing to move.
+    The archive is a subdirectory of rendu, so grading and sync skip it."""
     from . import sync
 
     exam_exercises = {n for pool in sh.STANDARD_LEVELS.values() for n in pool}
-    paths = [
-        path
-        for path in (solution_path(sh, n, cfg) for n in sorted(exam_exercises))
-        if os.path.isfile(path)
+    # an exercise counts once its solution file is there; the whole
+    # folder moves with it (headers, notes), nothing is picked apart
+    names = [
+        n
+        for n in sorted(exam_exercises)
+        if os.path.isfile(solution_path(sh, n, cfg))
     ]
-    if not paths:
+    if not names:
         return None
     base = os.path.join(
         cfg.rendu,
@@ -327,9 +458,22 @@ def archive_exam_solutions(sh: Tester, cfg: TesterConfig) -> Optional[str]:
         n += 1
         folder = "%s-%d" % (base, n)
     os.makedirs(folder)
-    for path in paths:
-        os.replace(path, os.path.join(folder, os.path.basename(path)))
-    sync.mark_removed(cfg.rendu, [os.path.basename(path) for path in paths])
+    keys: List[str] = []
+    try:
+        for name in names:
+            source = os.path.join(cfg.rendu, name)
+            found: List[str] = []
+            for dirpath, _dirs, files in os.walk(source):
+                for fname in files:
+                    rel = os.path.relpath(os.path.join(dirpath, fname), source)
+                    found.append(name + "/" + rel.replace(os.sep, "/"))
+            os.replace(source, os.path.join(folder, name))
+            keys.extend(found)
+    finally:
+        # folders already moved are recorded even if a later move fails,
+        # so sync can't mistake their missing files for plain deletions
+        if keys:
+            sync.mark_removed(cfg.rendu, keys)
     return folder
 
 
@@ -773,10 +917,18 @@ def exam_mode(sh: Tester, cfg: TesterConfig) -> None:
         ui.note("blind grading — you'll see THAT a test failed, not which")
 
     commands = exam_commands(sh, cfg)
+    first_screen = True
     while not run.finished:
         run.ensure_exercise()
         sh.show_subject(run.current_ex, cfg, session)
         ui.commands(commands)
+        if first_screen:  # once per exam start, under the first subject
+            first_screen = False
+            print()
+            for line in layout.checklist(
+                solution_path(sh, run.ensure_exercise(), cfg)
+            ):
+                ui.note(line)
 
         while True:
             try:
@@ -1301,6 +1453,7 @@ def run_tui(
     cfg: TesterConfig,
     args: argparse.Namespace,
     rendus: Optional[Dict[str, str]] = None,
+    notice: Optional[str] = None,
 ) -> Optional[int]:
     """--tui: hand over to the full-screen app (examshell/tui/) when it can run
     here, starting where the other flags point (--exam, --practice X).
@@ -1323,7 +1476,7 @@ def run_tui(
             start = ("practice", name)
         else:
             start = "practice"
-    return tui.run(sh, cfg, start, rendus)
+    return tui.run(sh, cfg, start, rendus, notice)
 
 
 def sync_dirs(sh: Tester, cfg: TesterConfig) -> Dict[str, str]:
@@ -1334,12 +1487,34 @@ def sync_dirs(sh: Tester, cfg: TesterConfig) -> Dict[str, str]:
     return dirs
 
 
+def sync_exercise_files() -> Dict[str, List[str]]:
+    """{slot: solution file names} of every exercise of both testers —
+    the flat files an older ExamShell may have pushed, which sync moves
+    into their folders. Other flat files in the repo are left alone."""
+    from c_exam import examshell as c_shell
+
+    from . import ranks
+
+    py: Set[str] = set()
+    for rank_id in ranks.CHOICES:
+        py.update(ranks.get(rank_id).all_exercises())
+    return {
+        "rendu": sorted(n + ".py" for n in py),
+        c_shell.SYNC_SLOT: sorted(
+            n + c_shell.SOURCE_EXT for n in c_shell.ALL_EXERCISES
+        ),
+    }
+
+
 def run_sync(
     sh: Tester, cfg: TesterConfig, setup_url: Optional[str] = None
 ) -> int:
     """--sync / --sync-setup URL. Returns a process exit code."""
     from . import settings, sync
 
+    moved = migrate_sync_folders(sh, cfg)
+    if moved:
+        ui.note(moved)
     # No spinner: git may need to ask for a password / key passphrase.
     ui.info(
         "syncing with %s …"
@@ -1348,10 +1523,17 @@ def run_sync(
     try:
         if setup_url:
             result = sync.setup(
-                setup_url, settings.DATA_DIR, sync_dirs(sh, cfg)
+                setup_url,
+                settings.DATA_DIR,
+                sync_dirs(sh, cfg),
+                exercise_files=sync_exercise_files(),
             )
         else:
-            result = sync.sync(settings.DATA_DIR, sync_dirs(sh, cfg))
+            result = sync.sync(
+                settings.DATA_DIR,
+                sync_dirs(sh, cfg),
+                exercise_files=sync_exercise_files(),
+            )
     except sync.SyncError as exc:
         ui.error(str(exc))
         return 1
@@ -1523,7 +1705,11 @@ def auto_sync(
         )
     )
     try:
-        result = sync.sync(settings.DATA_DIR, sync_dirs(sh, cfg))
+        result = sync.sync(
+            settings.DATA_DIR,
+            sync_dirs(sh, cfg),
+            exercise_files=sync_exercise_files(),
+        )
     except (sync.SyncError, OSError) as exc:
         ui.warn(
             "auto-sync skipped — %s "

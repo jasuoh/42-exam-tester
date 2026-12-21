@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from .grader import FailureLike, Report
     from .shell_common import Session
 
+from . import layout
 from ._types import Exercise
 
 try:
@@ -534,7 +535,7 @@ def subject(ex_name: str, ex: Exercise, rendu_dir: str) -> None:
                 subject_blocks(ex),
                 title="[bold yellow]%s[/bold yellow]" % _esc(ex_name),
                 subtitle="[dim]%s  ·  file: %s[/dim]"
-                % (group, _esc(os.path.join(rendu_dir, ex_name + ext))),
+                % (group, _esc(layout.exercise_path(rendu_dir, ex_name, ext))),
                 border_style="yellow",
                 box=box.ROUNDED,
                 padding=(1, 2),
@@ -544,11 +545,7 @@ def subject(ex_name: str, ex: Exercise, rendu_dir: str) -> None:
         return
 
     print()
-    print(
-        IND0
-        + c(ex_name, "BOLD", "YELLOW")
-        + c("   (%s)" % group, "GRAY")
-    )
+    print(IND0 + c(ex_name, "BOLD", "YELLOW") + c("   (%s)" % group, "GRAY"))
     print(IND0 + c("─" * (width() - 2), "GRAY"))
     for line in ex["subject"].splitlines():
         if line.startswith("Allowed") and line.rstrip().endswith("None"):
@@ -570,7 +567,11 @@ def subject(ex_name: str, ex: Exercise, rendu_dir: str) -> None:
             print(IND0 + line)
     print(IND0 + c("─" * (width() - 2), "GRAY"))
     print(
-        IND0 + c("Create file:  %s/%s%s" % (rendu_dir, ex_name, ext), "GRAY")
+        IND0
+        + c(
+            "Create file:  %s" % layout.exercise_path(rendu_dir, ex_name, ext),
+            "GRAY",
+        )
     )
     print()
 

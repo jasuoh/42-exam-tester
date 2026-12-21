@@ -49,6 +49,7 @@ from typing import (
     Tuple,
 )
 
+from . import layout
 from ._types import Exercise
 
 DEFAULT_TIMEOUT = 3  # seconds per test case
@@ -710,12 +711,12 @@ def grade(
     no flag needed.
     """
     report = Report(ex_name, ex["function"])
-    path = filepath or os.path.join(rendu_dir, ex_name + ".py")
+    path = filepath or layout.exercise_path(rendu_dir, ex_name, ".py")
     started = time.time()
 
     if not os.path.isfile(path):
         return report.fail(
-            "FILE_MISSING", "expected your solution at %s" % path
+            "FILE_MISSING", layout.missing_detail(rendu_dir, ex_name, ".py")
         )
 
     imports = find_imports(path)

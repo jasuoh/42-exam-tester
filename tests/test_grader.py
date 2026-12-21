@@ -16,6 +16,7 @@ import unittest
 from typing import Any, Dict
 
 from examshell import grader
+from tests import write_solution
 
 _SOME_MODULE_GLOBAL = 42  # used by a fixture function below
 
@@ -327,6 +328,32 @@ class ReportTests(unittest.TestCase):
 class GradeTests(unittest.TestCase):
     """Cheap paths through grade() that do not need the sandbox."""
 
+    def test_flat_file_is_not_graded(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "demo.py"), "w") as fh:
+                fh.write("def demo(x):\n    return x\n")
+            ex = {
+                "oracle": lambda x: x,
+                "cases": [[1]],
+                "fuzz": lambda rng: [1],
+                "function": "demo",
+            }
+            report = grader.grade("demo", ex, tmp, random.Random(0))
+            self.assertEqual(report.fatal, "FILE_MISSING")
+            self.assertIn("move it into its folder", report.detail)
+
+    def test_grades_from_the_exercise_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            write_solution(tmp, "demo", "def demo(x):\n    return x\n")
+            ex = {
+                "oracle": lambda x: x,
+                "cases": [[1]],
+                "fuzz": lambda rng: [1],
+                "function": "demo",
+            }
+            report = grader.grade("demo", ex, tmp, random.Random(0), fuzz=0)
+            self.assertTrue(report.ok, report.failures)
+
     def test_missing_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ex = {
@@ -340,9 +367,9 @@ class GradeTests(unittest.TestCase):
 
     def test_strict_imports_rejects_before_running_anything(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "demo.py")
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write("import os\ndef demo(x):\n    return x\n")
+            write_solution(
+                tmp, "demo", "import os\ndef demo(x):\n    return x\n"
+            )
             ex = {
                 "oracle": lambda x: x,
                 "cases": [[1]],
@@ -356,9 +383,7 @@ class GradeTests(unittest.TestCase):
 
     def test_forbidden_call_fails_unconditionally_no_flag_needed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "demo.py")
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write("def demo(x):\n    return sorted(x)\n")
+            write_solution(tmp, "demo", "def demo(x):\n    return sorted(x)\n")
             ex = {
                 "oracle": lambda x: sorted(x),
                 "cases": [[[1]]],
@@ -372,9 +397,7 @@ class GradeTests(unittest.TestCase):
 
     def test_no_forbidden_list_means_no_check(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "demo.py")
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write("def demo(x):\n    return sorted(x)\n")
+            write_solution(tmp, "demo", "def demo(x):\n    return sorted(x)\n")
             ex = {
                 "oracle": lambda x: sorted(x),
                 "cases": [[[1]]],
@@ -386,9 +409,7 @@ class GradeTests(unittest.TestCase):
 
     def test_correct_solution_passes_through_the_real_sandbox(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "demo.py")
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write("def demo(x):\n    return x * 2\n")
+            write_solution(tmp, "demo", "def demo(x):\n    return x * 2\n")
             ex = {
                 "oracle": lambda x: x * 2,
                 "cases": [[1], [2], [3]],

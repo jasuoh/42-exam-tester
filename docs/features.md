@@ -62,6 +62,15 @@ line-based menu with the same exam and practice.
 - **A new exam, new exercises:** each level is dealt like a shuffled deck
   across exams — you get every exercise of a level once before any comes
   back (remembered in `exam_draws_<tool>.json`).
+- **One folder per exercise, like the real exam:** your solution is
+  `rendu/<exercise>/<exercise>.py` (C: `c_rendu/<exercise>/<exercise>.c`,
+  with `list.h` beside it). Files from before this layout are moved into
+  their folders once, automatically, with a notice; a file whose folder
+  already holds one stays where it is and the notice names it — keep the
+  copy that is yours. A file left at the old place fails with "move it
+  into its folder".
+- **A checklist at exam start:** your file's path, push the whole folder
+  after every exercise, save the file (turn on auto-save).
 - **A new exam starts from an empty `rendu/`:** earlier solutions to exam
   exercises move to `rendu/archive/<date-time>/`.
 - **Quit any time** (`esc`): the exam is saved and the next start offers to
@@ -136,7 +145,7 @@ then `s` syncs (or turn on auto-sync).
 |---|---|
 | practice history | every attempt from both sides |
 | paused exam | the newer one wins — an exam you finished stays finished |
-| `rendu/`, `c_rendu/` | per file the newer edit wins; the older one is kept in `~/.examshell/sync-backup/` |
+| `rendu/`, `c_rendu/` | per exercise folder and file the newer edit wins; the older one is kept in `~/.examshell/sync-backup/` |
 | settings | not synced — the compiler etc. are per device |
 
 Keep the repository **private**: it holds your solutions, and sharing

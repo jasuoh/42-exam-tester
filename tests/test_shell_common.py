@@ -26,6 +26,7 @@ from examshell._types import Tester, TesterConfig
 from examshell import ui
 from examshell import session_store, shell_common, stats
 from examshell.grader import Failure, Report
+from tests import write_solution
 
 
 def _cfg(sh: Tester, **overrides: Any) -> TesterConfig:
@@ -292,10 +293,7 @@ class ExamRunTests(_TempDataDir):
     TRAINING = {".py": "py_fizzbuzz_list", ".c": "array_sum"}
 
     def _write(self, rendu: str, sh: Tester, name: str, text: str) -> str:
-        path = os.path.join(rendu, name + sh.SOURCE_EXT)
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        return path
+        return write_solution(rendu, name, text, sh.SOURCE_EXT)
 
     def test_new_exam_archives_earlier_exam_solutions(self) -> None:
         for sh in self.SHELLS:
@@ -314,11 +312,9 @@ class ExamRunTests(_TempDataDir):
                 self.assertEqual(
                     os.path.dirname(archive), os.path.join(rendu, "archive")
                 )
-                self.assertEqual(
-                    os.listdir(archive), [exam_ex + sh.SOURCE_EXT]
-                )
+                self.assertEqual(os.listdir(archive), [exam_ex])
                 with open(
-                    os.path.join(archive, exam_ex + sh.SOURCE_EXT),
+                    os.path.join(archive, exam_ex, exam_ex + sh.SOURCE_EXT),
                     encoding="utf-8",
                 ) as fh:
                     self.assertEqual(fh.read(), "old solution\n")
@@ -336,6 +332,91 @@ class ExamRunTests(_TempDataDir):
                         shell_common.solution_path(sh, training_ex, run.cfg)
                     )
                 )
+
+    def test_archive_moves_exercise_folders(self) -> None:
+        for sh in self.SHELLS:
+            with self.subTest(
+                tester=sh.TOOL
+            ), tempfile.TemporaryDirectory() as rendu:
+                exam_ex = sorted(sh.STANDARD_LEVELS[1])[0]
+                training_ex = self.TRAINING[sh.SOURCE_EXT]
+                self._write(rendu, sh, exam_ex, "old\n")
+                extra = os.path.join(rendu, exam_ex, "notes.txt")
+                with open(extra, "w", encoding="utf-8") as fh:
+                    fh.write("keep me\n")
+                self._write(rendu, sh, training_ex, "practice\n")
+
+                archive = shell_common.archive_exam_solutions(
+                    sh, _cfg(sh, rendu=rendu)
+                )
+
+                assert archive is not None
+                moved = os.path.join(archive, exam_ex)
+                self.assertTrue(
+                    os.path.isfile(
+                        os.path.join(moved, exam_ex + sh.SOURCE_EXT)
+                    )
+                )
+                self.assertTrue(
+                    os.path.isfile(os.path.join(moved, "notes.txt"))
+                )
+                self.assertFalse(os.path.exists(os.path.join(rendu, exam_ex)))
+                self.assertTrue(
+                    os.path.isdir(os.path.join(rendu, training_ex))
+                )
+
+    def test_archive_records_every_file_as_removed(self) -> None:
+        sh = py_shell
+        with tempfile.TemporaryDirectory() as rendu:
+            ex = sorted(sh.STANDARD_LEVELS[1])[0]
+            self._write(rendu, sh, ex, "old\n")
+            for rel in ("notes.txt", os.path.join("sub", "x.txt")):
+                path = os.path.join(rendu, ex, rel)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write("x\n")
+            with mock.patch("examshell.sync.mark_removed") as marked:
+                shell_common.archive_exam_solutions(sh, _cfg(sh, rendu=rendu))
+            marked.assert_called_once()
+            root, keys = marked.call_args[0]
+            self.assertEqual(root, rendu)
+            self.assertEqual(
+                sorted(keys),
+                sorted(
+                    [
+                        ex + "/" + ex + ".py",
+                        ex + "/notes.txt",
+                        ex + "/sub/x.txt",
+                    ]
+                ),
+            )
+
+    def test_archive_failure_still_records_moved_folders(self) -> None:
+        sh = py_shell
+        with tempfile.TemporaryDirectory() as rendu:
+            first, second = sorted(sh.STANDARD_LEVELS[1])[:2]
+            self._write(rendu, sh, first, "a\n")
+            self._write(rendu, sh, second, "b\n")
+            real = os.replace
+            calls: List[str] = []
+
+            def flaky(src: str, dst: str) -> None:
+                calls.append(src)
+                if len(calls) == 2:
+                    raise OSError("disk says no")
+                real(src, dst)
+
+            with mock.patch("examshell.sync.mark_removed") as marked:
+                with mock.patch.object(os, "replace", flaky):
+                    with self.assertRaises(OSError):
+                        shell_common.archive_exam_solutions(
+                            sh, _cfg(sh, rendu=rendu)
+                        )
+            marked.assert_called_once()
+            self.assertEqual(
+                marked.call_args[0][1], [first + "/" + first + ".py"]
+            )
+            self.assertTrue(os.path.isdir(os.path.join(rendu, second)))
 
     def test_each_new_exam_gets_its_own_archive(self) -> None:
         sh = py_shell
@@ -412,7 +493,7 @@ class GradeTests(_TempDataDir):
         self.assertTrue(outcome.ok)
         self.assertTrue(
             outcome.filepath.endswith(
-                os.path.join("unused-rendu", "py_inter.py")
+                os.path.join("unused-rendu", "py_inter", "py_inter.py")
             )
         )
         self.assertEqual(len(stats.load_all(sh.TOOL)), 1)

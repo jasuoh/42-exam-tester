@@ -14,7 +14,8 @@ exam a stub with a quick self-check), completely different grading
 mechanism underneath: your
 file is **compiled**, not imported.
 
-Solutions live in `c_rendu/` (separate from the Python tool's `rendu/`).
+Solutions live in `c_rendu/<exercise>/<exercise>.c`, one folder per
+exercise like the real exam (separate from the Python tool's `rendu/`).
 Uses your system's `cc` by default — no extra dependency, works on any
 machine with a C compiler.
 
@@ -45,7 +46,8 @@ each graded differently:
 A few exercises pass or return a singly-linked list (`t_list`, one int
 `data` field and a `next` pointer) — for those, both your file and the
 grader's harness `#include "list.h"`, and the stub (`t` / `e`) and grading
-write that header into `c_rendu/` for you the same way the real exam
+write that header into the exercise's folder (`c_rendu/<exercise>/list.h`)
+for you the same way the real exam
 hands you one.
 
 Beyond pass/fail, `grademe` tells you when:
@@ -81,7 +83,7 @@ SELF_TEST`-guarded `main()` with a couple of worked examples, so you can
 try your implementation immediately:
 
 ```bash
-cc -DSELF_TEST c_rendu/ft_atoi.c -o /tmp/t && /tmp/t
+cc -DSELF_TEST c_rendu/ft_atoi/ft_atoi.c -o /tmp/t && /tmp/t
 ```
 
 That guard is what keeps it safe: normal grading never defines `SELF_TEST`,
@@ -90,7 +92,7 @@ embedded self-check, this one doesn't auto-compare against expected
 values — eyeball it against the subject's Examples, or just run `grademe`
 for the real, automatic check. **"Program"**-kind stubs don't need that
 guard at all — you already have your own `main()`, so just compile and run
-the file directly: `cc c_rendu/rotone.c -o /tmp/t && /tmp/t abc`.
+the file directly: `cc c_rendu/rotone/rotone.c -o /tmp/t && /tmp/t abc`.
 
 ## 📚 Exercise pool
 
@@ -232,7 +234,7 @@ python3 -m c_exam                       # the plain menu (--tui: the app)
 python3 -m c_exam --exam                # straight into the exam
 python3 -m c_exam --practice ft_atoi    # practise one exercise
 python3 -m c_exam --train easy          # the training pool, by difficulty
-python3 -m c_exam --stub ft_atoi        # write c_rendu/ft_atoi.c (never overwrites)
+python3 -m c_exam --stub ft_atoi        # write c_rendu/ft_atoi/ft_atoi.c (never overwrites)
 python3 -m c_exam --grade atoi          # grade once (unique suffixes work; exit 0 = OK)
 python3 -m c_exam --grade-all           # grade every solution in c_rendu/
 python3 -m c_exam --check               # validate both banks (real compiles)

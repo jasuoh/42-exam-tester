@@ -17,6 +17,7 @@ from unittest import mock
 
 from examshell import examshell as py_shell
 from examshell import (
+    layout,
     session_store,
     settings,
     shell_common,
@@ -27,6 +28,7 @@ from examshell import (
 )
 from examshell.grader import Report
 from examshell.tui import clipboard
+from tests import chdir_temp, write_solution
 
 HAVE_TEXTUAL = tui.available()
 if HAVE_TEXTUAL:
@@ -79,6 +81,7 @@ class _Isolated(_Base):
         self.addCleanup(tmp.cleanup)
         self.rendu = os.path.join(tmp.name, "rendu")
         os.makedirs(self.rendu)
+        chdir_temp(self)  # switching exams opens the default c_rendu/
         for module, name, value in (
             (stats, "STATS_PATH", os.path.join(tmp.name, "stats.jsonl")),
             (stats, "DATA_DIR", tmp.name),
@@ -103,8 +106,7 @@ class TuiAppTests(_Isolated, unittest.IsolatedAsyncioTestCase):
         self.isolate()
 
     async def test_menu_to_practice_and_grade(self) -> None:
-        with open(os.path.join(self.rendu, "py_inter.py"), "w") as fh:
-            fh.write(GOOD_INTER)
+        write_solution(self.rendu, "py_inter", GOOD_INTER)
         app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
         async with app.run_test(size=(120, 36)) as pilot:
             self.assertIsInstance(app.screen, tui_app.MenuScreen)
@@ -183,6 +185,19 @@ class TuiAppTests(_Isolated, unittest.IsolatedAsyncioTestCase):
             (saved["login"], saved["current_ex"]), ("alice", first)
         )
 
+    async def test_tui_exam_start_shows_checklist(self) -> None:
+        app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu), start="exam")
+        async with app.run_test(size=(120, 36)) as pilot:
+            await pilot.pause()
+            await pilot.press(*"alice", "enter")
+            await pilot.pause()
+            text = " ".join(str(n.message) for n in app._notifications)
+            self.assertIn("push the whole folder", text)
+            exam = app.screen
+            assert isinstance(exam, tui_app.ExamScreen)
+            ex = exam.run.ensure_exercise()
+            self.assertIn(os.path.join(self.rendu, ex, ex + ".py"), text)
+
     async def test_leaving_without_esc_saves_the_exam(self) -> None:
         app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu), start="exam")
         async with app.run_test(size=(120, 36)) as pilot:
@@ -218,9 +233,7 @@ class TuiAppTests(_Isolated, unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(session_store.load("py"))  # kept
 
         session_store.clear("py")
-        solution = os.path.join(self.rendu, "py_inter.py")
-        with open(solution, "w") as fh:
-            fh.write(GOOD_INTER)
+        solution = write_solution(self.rendu, "py_inter", GOOD_INTER)
         app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu), start="exam")
         async with app.run_test(size=(120, 36)) as pilot:
             await pilot.pause()
@@ -403,7 +416,7 @@ class TuiAppTests(_Isolated, unittest.IsolatedAsyncioTestCase):
         app = tui_app.ExamShellApp(
             py_shell, _cfg(self.rendu), start=("practice", "py_inter")
         )
-        path = os.path.join(self.rendu, "py_inter.py")
+        path = layout.exercise_path(self.rendu, "py_inter", ".py")
         with mock.patch(
             "shutil.which", return_value="/usr/bin/code"
         ), mock.patch("subprocess.Popen") as popen:
@@ -431,10 +444,7 @@ class TuiAppTests(_Isolated, unittest.IsolatedAsyncioTestCase):
                 await pilot.pause()
                 self.assertIsInstance(app.screen, tui_app.PracticeScreen)
                 self.assertTrue(
-                    any(
-                        "editor" in str(n.message)
-                        for n in app._notifications
-                    )
+                    any("editor" in str(n.message) for n in app._notifications)
                 )
 
     async def test_e_survives_an_editor_that_is_not_installed(self) -> None:
@@ -482,8 +492,7 @@ class TuiAppTests(_Isolated, unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(screen.log_entries), 1)
 
     async def test_subject_and_results_can_be_copied(self) -> None:
-        with open(os.path.join(self.rendu, "py_inter.py"), "w") as fh:
-            fh.write(GOOD_INTER)
+        write_solution(self.rendu, "py_inter", GOOD_INTER)
         app = tui_app.ExamShellApp(
             py_shell, _cfg(self.rendu), start=("practice", "py_inter")
         )
@@ -644,6 +653,49 @@ class TuiSwitchAndSyncTests(_Isolated, unittest.IsolatedAsyncioTestCase):
                 await pilot.pause()
         self.assertTrue(
             any("Settings (o)" in str(c) for c in notify.call_args_list)
+        )
+
+    async def test_sync_key_migrates_every_folder_first(self) -> None:
+        """`s` on Python carries C's folder too: a flat C file there is
+        moved into its folder before sync looks at it."""
+        from examshell import sync
+
+        c_rendu = os.path.join(os.path.dirname(self.rendu), "c_rendu")
+        os.makedirs(c_rendu)
+        with open(os.path.join(c_rendu, "ft_strlen.c"), "w") as fh:
+            fh.write("mine")
+        seen: List[bool] = []
+
+        def fake_sync(*_args: Any, **_kwargs: Any) -> Any:
+            seen.append(os.path.isfile(os.path.join(c_rendu, "ft_strlen.c")))
+            raise sync.SyncError("offline")
+
+        app = tui_app.ExamShellApp(
+            py_shell, _cfg(self.rendu), rendus={"c_rendu": c_rendu}
+        )
+        with mock.patch.object(
+            sync, "is_configured", return_value=True
+        ), mock.patch.object(sync, "sync", side_effect=fake_sync):
+            async with app.run_test(size=(120, 36)) as pilot:
+                await pilot.press("s")
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+        self.assertEqual(seen, [False])
+        self.assertTrue(
+            os.path.isfile(os.path.join(c_rendu, "ft_strlen", "ft_strlen.c"))
+        )
+
+    async def test_new_solutions_folder_is_migrated(self) -> None:
+        other = os.path.join(os.path.dirname(self.rendu), "other")
+        os.makedirs(other)
+        with open(os.path.join(other, "py_inter.py"), "w") as fh:
+            fh.write("mine")
+        app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
+        async with app.run_test(size=(120, 36)) as pilot:
+            app.apply_rendu(other)
+            await pilot.pause()
+        self.assertTrue(
+            os.path.isfile(os.path.join(other, "py_inter", "py_inter.py"))
         )
 
 

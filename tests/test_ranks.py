@@ -17,9 +17,10 @@ import unittest
 from typing import Any
 from unittest import mock
 
-from examshell import examshell, grader, ranks, settings
+from examshell import examshell, grader, layout, ranks, settings
 from examshell.grader import Report
 from examshell.training_bank import TRAINING_EXERCISES
+from tests import chdir_temp, write_solution
 
 
 def _cfg(rendu: str, **overrides: Any) -> examshell.Config:
@@ -132,6 +133,7 @@ class BankShapeTests(unittest.TestCase):
 class UseRankTests(unittest.TestCase):
     def setUp(self) -> None:
         self.addCleanup(examshell.use_rank)  # back to the default
+        chdir_temp(self)  # main() migrates ./rendu and ./c_rendu
 
     def test_switching_rebinds_every_global_the_module_reads(self) -> None:
         examshell.use_rank("05")
@@ -195,8 +197,10 @@ class LastExamTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.addCleanup(examshell.use_rank)
-        # main() creates the solution folder; keep it out of the CWD
+        # main() creates the solution folder and migrates the other
+        # tester's default one (./c_rendu); keep both out of the CWD
         self.rendu = os.path.join(tmp.name, "rendu")
+        chdir_temp(self)
 
     def _main(self, *argv: str) -> int:
         with contextlib.redirect_stdout(io.StringIO()):
@@ -323,10 +327,7 @@ class MultiFunctionExerciseTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
 
     def _write(self, source: str) -> str:
-        path = os.path.join(self.tmp.name, "py_compress_decompress.py")
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(source)
-        return path
+        return write_solution(self.tmp.name, "py_compress_decompress", source)
 
     def test_parts_of_a_plain_exercise_is_the_exercise_itself(self) -> None:
         plain = ranks.get("05").exercises["py_word_ladder"]
@@ -397,7 +398,9 @@ class MultiFunctionExerciseTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertTrue(examshell.make_stub("py_compress_decompress", cfg))
         with open(
-            os.path.join(self.tmp.name, "py_compress_decompress.py"),
+            layout.exercise_path(
+                self.tmp.name, "py_compress_decompress", ".py"
+            ),
             encoding="utf-8",
         ) as fh:
             content = fh.read()
@@ -417,7 +420,9 @@ class MultiFunctionExerciseTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertTrue(examshell.make_stub("py_compress_decompress", cfg))
         with open(
-            os.path.join(self.tmp.name, "py_compress_decompress.py"),
+            layout.exercise_path(
+                self.tmp.name, "py_compress_decompress", ".py"
+            ),
             encoding="utf-8",
         ) as fh:
             content = fh.read()
@@ -437,10 +442,7 @@ class TupleAndDictExerciseTests(unittest.TestCase):
 
     def _grade(self, name: str, source: str, fuzz: int = 0) -> Report:
         ex = ranks.get("05").exercises[name]
-        with open(
-            os.path.join(self.tmp.name, name + ".py"), "w", encoding="utf-8"
-        ) as fh:
-            fh.write(source)
+        write_solution(self.tmp.name, name, source)
         return grader.grade(
             name, ex, self.tmp.name, rng=random.Random(0), fuzz=fuzz
         )

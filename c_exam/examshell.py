@@ -29,7 +29,7 @@ import shutil
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
-from examshell import settings, shell_common, ui
+from examshell import layout, settings, shell_common, ui
 from examshell._types import Exercise
 
 # Used by the shared flow (examshell/shell_common.py), not here — kept
@@ -378,16 +378,16 @@ def _definition_header(prototype: str) -> str:
 
 
 def write_stub(ex_name: str, cfg: Config) -> Tuple[bool, str, str]:
-    """Create c_rendu/<ex>.c (and list.h, if the exercise needs one). Never
+    """Create c_rendu/<ex>/<ex>.c (and list.h beside it if needed). Never
     overwrites an existing file. Returns (ok, kind, message) — kind names
     the ui function to report it with; nothing is printed here."""
     ex = ALL_EXERCISES[ex_name]
-    path = os.path.join(cfg.rendu, ex_name + ".c")
+    path = layout.exercise_path(cfg.rendu, ex_name, ".c")
     if os.path.exists(path):
         return False, "warn", "%s already exists — not touching it" % path
     bare = getattr(cfg, "bare_stub", False)
     try:
-        os.makedirs(cfg.rendu, exist_ok=True)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         if ex.get("kind") == "program" and bare:
             content = BARE_PROGRAM_STUB_TEMPLATE.format(
                 name=ex_name, main=_bare_main(ex)
@@ -429,7 +429,7 @@ def write_stub(ex_name: str, cfg: Config) -> Tuple[bool, str, str]:
             fh.write(content)
         header = grader.header_filename(ex)
         if header:
-            header_path = os.path.join(cfg.rendu, header)
+            header_path = os.path.join(os.path.dirname(path), header)
             if not os.path.exists(header_path):
                 with open(header_path, "w", encoding="utf-8") as fh:
                     fh.write(grader.header_content(header))
@@ -784,6 +784,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         color=False if args.no_color else None,
     )
     cfg = Config(args)
+    notice = shell_common.migrate_layout(_SH, cfg)
+    if notice and not args.tui:
+        ui.note(notice)
 
     if args.save_config:
         ok = settings.save_config(
@@ -916,22 +919,33 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0 if grade_all(cfg) else 1
 
     os.makedirs(cfg.rendu, exist_ok=True)
+    # Sync carries the other tester's folder too: its flat files must
+    # move into their folders before sync runs (migrate_sync_folders).
+    other = shell_common.migrate_sync_folders(_SH, cfg)
+    if other and not args.tui:
+        ui.note(other)
+    notice = "\n".join(n for n in (notice, other) if n) or None
     # An interactive session: with auto-sync on (--auto-sync on), pull the
     # other device's progress first and push this one's when it ends.
     shell_common.auto_sync(_SH, cfg, "start")
     try:
-        return run_interactive(args, cfg)
+        return run_interactive(args, cfg, notice)
     finally:
         shell_common.auto_sync(_SH, cfg, "end")
 
 
-def run_interactive(args: argparse.Namespace, cfg: Config) -> int:
+def run_interactive(
+    args: argparse.Namespace, cfg: Config, notice: Optional[str] = None
+) -> int:
     """The modes that keep the student in a session: full-screen app, exam,
     practice, training, drill, or the menu."""
     if args.tui:
-        code = shell_common.run_tui(_SH, cfg, args)
+        code = shell_common.run_tui(_SH, cfg, args, notice=notice)
         if code is not None:
             return code
+        # no app here: the migration notice goes to the line-based UI
+        for line in (notice or "").splitlines():
+            ui.note(line)
 
     if args.exam:
         exam_mode(cfg)

@@ -23,6 +23,7 @@ from unittest import mock
 
 from c_exam import grader
 from examshell import grader as py_grader
+from tests import write_solution
 
 HAVE_CC = shutil.which(grader.DEFAULT_CC) is not None
 skip_without_cc = unittest.skipUnless(
@@ -604,10 +605,7 @@ class GradeEndToEndTests(unittest.TestCase):
     }
 
     def _write(self, tmp: str, body: str) -> str:
-        path = tmp + "/ft_strlen.c"
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(body)
-        return path
+        return write_solution(tmp, "ft_strlen", body, ".c")
 
     def test_correct_solution_passes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -770,10 +768,7 @@ class GradeEndToEndTests(unittest.TestCase):
             self.assertIn("puts", report.detail)
 
     def _write_named(self, tmp: str, filename: str, body: str) -> str:
-        path = tmp + "/" + filename
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(body)
-        return path
+        return write_solution(tmp, filename[: -len(".c")], body, ".c")
 
     def test_broken_oracle_is_a_graceful_bank_error_not_a_crash(self) -> None:
         broken_ex = dict(self.EX, oracle_c="this is not valid C at all {{{")
@@ -896,10 +891,7 @@ class ValgrindProgramKindEndToEndTests(unittest.TestCase):
     )
 
     def _write(self, tmp: str, body: str) -> str:
-        path = tmp + "/echoprog.c"
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(body)
-        return path
+        return write_solution(tmp, "echoprog", body, ".c")
 
     def test_leaky_program_is_caught_across_multiple_cases(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -925,6 +917,31 @@ class ValgrindProgramKindEndToEndTests(unittest.TestCase):
 
 
 @skip_without_cc
+class FolderLayoutTests(unittest.TestCase):
+    def test_flat_c_file_is_not_graded(self) -> None:
+        from c_exam.bank import EXERCISES
+
+        ex = EXERCISES["ft_atoi"]
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(tmp + "/ft_atoi.c", "w", encoding="utf-8") as fh:
+                fh.write(ex["oracle_c"])
+            report = grader.grade("ft_atoi", ex, tmp)
+        self.assertEqual(report.fatal, "FILE_MISSING")
+        self.assertIn("ft_atoi/ft_atoi.c", report.detail)
+        self.assertIn("move it into its folder", report.detail)
+
+    def test_grades_list_exercise_from_folder(self) -> None:
+        from c_exam.bank import EXERCISES
+
+        ex = EXERCISES["sort_list"]
+        source = '#include "list.h"\n' + ex["oracle_c"]
+        with tempfile.TemporaryDirectory() as tmp:
+            write_solution(tmp, "sort_list", source, ".c")
+            report = grader.grade("sort_list", ex, tmp)
+        self.assertTrue(report.ok, report.detail)
+
+
+@skip_without_cc
 class ProgramTimeoutBailOutTests(unittest.TestCase):
     """A "program"-kind infinite loop stops being run after MAX_TIMEOUTS
     consecutive timeouts — the remaining cases are marked skipped instead
@@ -942,8 +959,12 @@ class ProgramTimeoutBailOutTests(unittest.TestCase):
 
     def test_infinite_loop_skips_cases_after_max_timeouts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            with open(tmp + "/echo_arg.c", "w", encoding="utf-8") as fh:
-                fh.write("int main(void)\n{\n    while (1)\n        ;\n}\n")
+            write_solution(
+                tmp,
+                "echo_arg",
+                "int main(void)\n{\n    while (1)\n        ;\n}\n",
+                ".c",
+            )
             started = time.time()
             report = grader.grade("echo_arg", self.EX, tmp, timeout=1)
             elapsed = time.time() - started
@@ -966,13 +987,15 @@ class ProgramNewlineDisplayTests(unittest.TestCase):
 
     def test_missing_newline_is_visible(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            with open(tmp + "/echo_arg.c", "w", encoding="utf-8") as fh:
-                fh.write(
-                    "#include <unistd.h>\n#include <string.h>\n"
-                    "int main(int ac, char **av)\n{\n"
-                    "    if (ac == 2) write(1, av[1], strlen(av[1]));\n"
-                    "    return 0;\n}\n"
-                )
+            write_solution(
+                tmp,
+                "echo_arg",
+                "#include <unistd.h>\n#include <string.h>\n"
+                "int main(int ac, char **av)\n{\n"
+                "    if (ac == 2) write(1, av[1], strlen(av[1]));\n"
+                "    return 0;\n}\n",
+                ".c",
+            )
             report = grader.grade("echo_arg", self.EX, tmp, timeout=2)
         failure = report.failures[0]
         self.assertEqual((failure.expected, failure.got), ("a\n", "a"))
@@ -980,13 +1003,15 @@ class ProgramNewlineDisplayTests(unittest.TestCase):
     def test_carriage_return_is_kept_and_fails(self) -> None:
         # text-mode pipes used to turn "\r\n" into "\n", so this passed
         with tempfile.TemporaryDirectory() as tmp:
-            with open(tmp + "/echo_arg.c", "w", encoding="utf-8") as fh:
-                fh.write(
-                    "#include <unistd.h>\n#include <string.h>\n"
-                    "int main(int ac, char **av)\n{\n"
-                    "    if (ac == 2) write(1, av[1], strlen(av[1]));\n"
-                    '    write(1, "\\r\\n", 2);\n    return 0;\n}\n'
-                )
+            write_solution(
+                tmp,
+                "echo_arg",
+                "#include <unistd.h>\n#include <string.h>\n"
+                "int main(int ac, char **av)\n{\n"
+                "    if (ac == 2) write(1, av[1], strlen(av[1]));\n"
+                '    write(1, "\\r\\n", 2);\n    return 0;\n}\n',
+                ".c",
+            )
             report = grader.grade("echo_arg", self.EX, tmp, timeout=2)
         self.assertFalse(report.ok)
         failure = report.failures[0]
@@ -1074,13 +1099,11 @@ class InPlaceContractTests(unittest.TestCase):
             for name, source, cases in submissions:
                 with self.subTest(name=name, source=source):
                     ex = dict(EXERCISES[name], cases=cases)
-                    path = os.path.join(rendu, name + ".c")
                     for code, expected in (
                         (source, False),
                         (ex["oracle_c"], True),
                     ):
-                        with open(path, "w", encoding="utf-8") as fh:
-                            fh.write(code)
+                        write_solution(rendu, name, code, ".c")
                         report = grader.grade(
                             name,
                             ex,

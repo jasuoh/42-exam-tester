@@ -93,11 +93,24 @@ auto-sync is on.
 |---|---|
 | practice history (stats, readiness, streak) | everything from both — nothing is lost |
 | paused exam | the **newer** one wins; a finished exam stays finished |
-| solutions in `rendu/` and `c_rendu/` | per file the **newer** edit wins — the older one is kept in `~/.examshell/sync-backup/` |
+| solutions in `rendu/<exercise>/` and `c_rendu/<exercise>/` | per file the **newer** edit wins — the older one is kept in `~/.examshell/sync-backup/` |
 | settings (compiler, time limit, …) | **not synced** — they stay per device |
 
 You never have to resolve a git conflict yourself: the tester combines both
 sides on its own, then pushes.
+
+Solutions travel **one folder per exercise**, just like you keep them:
+`rendu/py_inter/py_inter.py`, `c_rendu/sort_list/sort_list.c` and the
+`list.h` beside it. `rendu/archive/`, hidden folders and anything nested
+deeper than the exercise folder stay on the device. Exercise files an
+older ExamShell pushed flat (`rendu/py_inter.py`) are moved into their
+folder in the repo on the first sync; other flat files stay untouched.
+
+> **Update ExamShell on every device you sync** (`make update`). An older
+> version only knows the old flat files: it doesn't see the exercise
+> folders and keeps pushing flat copies. Updated devices move such a
+> copy into its folder, but ignore it once the folder version exists —
+> the sync summary then names it as an *old flat copy left in the repo*.
 
 Starting a new exam archives your old solutions locally. Sync remembers
 that removal and keeps the active solution folder clear on other devices
@@ -105,8 +118,7 @@ too. Deleting a previously synced file has the same effect. A file removed
 on another device is backed up before sync removes it here; an edit newer
 than the removal wins. New files on a newly connected device still download
 normally. Keep each solution folder's hidden `.examshell-sync.json` file:
-it remembers which files were synced or archived. Use an updated tester on
-every device so all of them understand removals.
+it remembers which files were synced or archived.
 
 A paused exam carries its own time limit and grading rules. Your device's
 saved settings continue to apply to new exams.

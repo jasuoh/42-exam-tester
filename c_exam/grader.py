@@ -59,6 +59,7 @@ from typing import (
     cast,
 )
 
+from examshell import layout
 from examshell._types import Exercise
 from examshell.grader import MAX_TIMEOUTS, Report
 
@@ -1450,12 +1451,12 @@ def _grade_function(
     strict_forbidden: bool = False,
 ) -> Report:
     report = Report(ex_name, ex["function"])
-    path = filepath or os.path.join(rendu_dir, ex_name + ".c")
+    path = filepath or layout.exercise_path(rendu_dir, ex_name, ".c")
     started = time.time()
 
     if not os.path.isfile(path):
         return report.fail(
-            "FILE_MISSING", "expected your solution at %s" % path
+            "FILE_MISSING", layout.missing_detail(rendu_dir, ex_name, ".c")
         )
 
     cases = list(ex["cases"])
@@ -1665,12 +1666,12 @@ def _grade_program(
     """ "program"-kind exercises: the student's file compiles ALONE (it IS
     the main()), and is run once per case with that case's argv."""
     report = Report(ex_name, ex["function"])
-    path = filepath or os.path.join(rendu_dir, ex_name + ".c")
+    path = filepath or layout.exercise_path(rendu_dir, ex_name, ".c")
     started = time.time()
 
     if not os.path.isfile(path):
         return report.fail(
-            "FILE_MISSING", "expected your solution at %s" % path
+            "FILE_MISSING", layout.missing_detail(rendu_dir, ex_name, ".c")
         )
 
     with open(path, encoding="utf-8", errors="replace") as fh:

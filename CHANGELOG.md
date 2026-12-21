@@ -10,6 +10,15 @@ below as a GitHub Release. Entries before 0.2.0 are grouped by date.
 ## 1.0.1 — unreleased
 
 ### Added
+- **Exam-start checklist:** your file's path, push the whole folder after
+  every exercise, save the file — shown once when an exam starts or
+  resumes, and again when grading finds no file.
+- **Automatic one-time move:** existing flat solutions of both testers go
+  into their exercise folders at start-up, before any sync, with a notice;
+  nothing is overwritten. A file whose folder already holds one stays
+  where it is, and the notice names it.
+- **Sync carries exercise folders:** update every device to 1.0.1 before
+  syncing — older versions only know flat files.
 - **Command palette** (`ctrl+p`): the settings, Sync now, Feedback,
   Switch exam, and the options that were command-line flags only —
   relaxed, blind, seed, strict grading, valgrind, the solutions folder —
@@ -23,6 +32,11 @@ below as a GitHub Release. Entries before 0.2.0 are grouped by date.
     Русский, like the real exam's `subject.<lang>.txt`. The header stays
     English, as in the exam; the choice is remembered. Only the app shows
     translations, grading always uses the English subject.
+
+### Changed
+- **Solutions live in folders, like the real exam:**
+  `<rendu>/<exercise>/<exercise>.py` (C: `.c`, headers beside it). A file
+  left at the old place fails with "move it into its folder".
 
 ### Removed
 - **Watch mode** (`w` in Practice): the app grades only when you press

@@ -60,6 +60,7 @@ from textual.widgets.option_list import Option
 from textual.worker import WorkerFailed
 
 from .. import (
+    layout,
     session_store,
     settings,
     shell_common,
@@ -954,6 +955,12 @@ class ExamScreen(SplitScreen):
 
     def begin(self) -> None:
         self.load_level()
+        # once per exam start (a resumed exam too), like the real exam's
+        # reminders — not on every grade
+        path = shell_common.solution_path(
+            self.app.sh, self.run.ensure_exercise(), self.run.cfg
+        )
+        self.notify("\n".join(layout.checklist(path)), timeout=12)
         self.set_interval(1.0, self.tick)
 
     def load_level(self) -> None:
@@ -1262,8 +1269,10 @@ class ExamShellApp(App[None]):
         start: Union[None, str, Tuple[str, str]] = None,
         ask_exam: bool = False,
         rendus: Optional[Dict[str, str]] = None,
+        notice: Optional[str] = None,
     ) -> None:
         super().__init__()
+        self.start_notice = notice
         self.sh, self.cfg, self.start = sh, cfg, start
         # each tester's solution folder (by SYNC_SLOT), so a switch keeps
         # --rendu / `make RENDU=...` instead of falling back to ./rendu
@@ -1394,6 +1403,8 @@ class ExamShellApp(App[None]):
             getattr(self.cfg, "no_update_check", False)
         )
         self.push_screen(MenuScreen())
+        if self.start_notice:  # it can name files to sort out: stay longer
+            self.notify(self.start_notice, timeout=12)
         if self.start == "exam":
             self.push_screen(ExamScreen())
         elif self.start == "practice":
@@ -1661,6 +1672,9 @@ class ExamShellApp(App[None]):
         self.cfg.rendu = folder
         self.rendus[self.sh.SYNC_SLOT] = folder
         self.notify("Solutions folder: %s (this session)" % folder)
+        moved = shell_common.migrate_layout(self.sh, self.cfg)
+        if moved:
+            self.notify(moved, timeout=12)
         for screen in self.screen_stack:  # its paths and hint point there
             if isinstance(screen, PracticeScreen) and screen.ex_name:
                 screen.show_exercise(screen.ex_name)
@@ -1755,6 +1769,9 @@ class ExamShellApp(App[None]):
         self.cfg = new_sh.default_config(**keep)
         self.sh = new_sh
         self.notify("Switched to %s" % self.label())
+        moved = shell_common.migrate_layout(new_sh, self.cfg)
+        if moved:
+            self.notify(moved, timeout=12)
         if isinstance(self.screen, MenuScreen):
             self.screen.refresh_menu()
         elif isinstance(self.screen, SettingsScreen):
@@ -1819,11 +1836,23 @@ class ExamShellApp(App[None]):
 
         # the other tester's folder too, e.g. RENDU while the app is on C
         dirs = dict(shell_common.sync_dirs(self.sh, self.cfg), **self.rendus)
+        known = shell_common.sync_exercise_files()
+        # flat files there move into their folders before sync sees them;
+        # files left in place were already named at start-up
+        moved = shell_common.migrate_sync_folders(
+            self.sh, self.cfg, self.rendus, conflicts=False
+        )
+        if moved:
+            self.call_from_thread(self.notify, moved, timeout=12)
         try:
             if setup_url:
-                result = sync.setup(setup_url, settings.DATA_DIR, dirs)
+                result = sync.setup(
+                    setup_url, settings.DATA_DIR, dirs, exercise_files=known
+                )
             else:
-                result = sync.sync(settings.DATA_DIR, dirs)
+                result = sync.sync(
+                    settings.DATA_DIR, dirs, exercise_files=known
+                )
         except sync.SyncError as exc:
             self.call_from_thread(
                 self.notify,
