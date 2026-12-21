@@ -684,6 +684,19 @@ class TuiSwitchAndSyncTests(_Isolated, unittest.IsolatedAsyncioTestCase):
             os.path.isfile(os.path.join(c_rendu, "ft_strlen", "ft_strlen.c"))
         )
 
+    async def test_new_solutions_folder_is_migrated(self) -> None:
+        other = os.path.join(os.path.dirname(self.rendu), "other")
+        os.makedirs(other)
+        with open(os.path.join(other, "py_inter.py"), "w") as fh:
+            fh.write("mine")
+        app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
+        async with app.run_test(size=(120, 36)) as pilot:
+            app.apply_rendu(other)
+            await pilot.pause()
+        self.assertTrue(
+            os.path.isfile(os.path.join(other, "py_inter", "py_inter.py"))
+        )
+
 
 @unittest.skipUnless(HAVE_TEXTUAL, "Textual not installed (optional)")
 class TuiSettingsTests(_Isolated, unittest.IsolatedAsyncioTestCase):

@@ -1672,6 +1672,9 @@ class ExamShellApp(App[None]):
         self.cfg.rendu = folder
         self.rendus[self.sh.SYNC_SLOT] = folder
         self.notify("Solutions folder: %s (this session)" % folder)
+        moved = shell_common.migrate_layout(self.sh, self.cfg)
+        if moved:
+            self.notify(moved, timeout=12)
         for screen in self.screen_stack:  # its paths and hint point there
             if isinstance(screen, PracticeScreen) and screen.ex_name:
                 screen.show_exercise(screen.ex_name)
