@@ -712,10 +712,17 @@ class TuiGuideTests(_Isolated, unittest.IsolatedAsyncioTestCase):
             box = modal.query_one("#concept").region
             self.assertGreaterEqual(box.x, 0)
             self.assertLessEqual(box.right, 80)
+            # the Markdown is rendered: a code block, no fence markers
+            body = str(modal.query_one(tui_app.Copyable).render())
+            self.assertIn('("b", 1) < ("a", 9)', body)
+            self.assertNotIn("```", body)
+            self.assertNotIn("`<`", body)
+            for line in body.splitlines():
+                self.assertLessEqual(len(line.rstrip()), 80, line)
 
     async def test_broken_guide_falls_back(self) -> None:
         app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
-        broken = guides.GuideError("py_cryptic_sorter.txt:3: oops")
+        broken = guides.GuideError("py_cryptic_sorter.md:3: oops")
         async with app.run_test(size=(120, 40)) as pilot:
             with mock.patch.object(guides, "load_guide", side_effect=broken):
                 tui_app.open_guide(app, "py_cryptic_sorter")
@@ -723,7 +730,7 @@ class TuiGuideTests(_Isolated, unittest.IsolatedAsyncioTestCase):
             screen = app.screen
             assert isinstance(screen, tui_app.PracticeScreen)
             self.assertEqual(screen.mode, "learn")
-            self.assertIn("py_cryptic_sorter.txt:3", self._messages(app))
+            self.assertIn("py_cryptic_sorter.md:3", self._messages(app))
             # no guide at all: the same fallback
             await pilot.press("escape")
             with mock.patch.object(guides, "load_guide", return_value=None):

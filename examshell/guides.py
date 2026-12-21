@@ -1,17 +1,22 @@
 # -*- coding: utf-8 -*-
 """
-guides.py  ·  loader for the plain-text Learn guides and concept pages
+guides.py  ·  loader for the Markdown Learn guides and concept pages
 
-A guide (examshell/guides/<exercise>.txt) is a few steps — a question,
+A guide (examshell/guides/<exercise>.md) is a few steps — a question,
 then a body revealed on space, an optional ``predict:`` — and a closing
 ``## hints`` block with the two-rung ladder.  Concept pages live in
-guides/concepts/<name>.txt.  Pure parsing, no UI; see the format below.
+guides/concepts/<name>.md: ``# Title``, then Markdown.  Pure parsing,
+no UI and no rich: questions and bodies stay raw Markdown lines, the
+app renders them.  The format:
 
     concepts: tuple-comparison, sorting-by-hand
 
     ## What does it really ask?
     ? question line(s), shown first
-    body lines (indented lines are code, kept verbatim)
+    body lines, Markdown
+    ```python
+    code: kept verbatim, never a directive (see: x here is code)
+    ```
     predict: (3, "b") < (3, "a") = False
     see: sorting-by-hand
 
@@ -41,6 +46,9 @@ IN_SCOPE: FrozenSet[str] = frozenset(
 )
 
 _DIRECTIVE = re.compile(r"^[a-z_]+:")
+# A Markdown code fence: ``` and an optional language, at most three
+# spaces in.  It closes on a bare fence at least as long.
+_FENCE = re.compile(r"^ {0,3}(`{3,})([^`]*)$")
 _RUNG = re.compile(r"^(\d+):\s*(.*)$")
 
 
@@ -87,9 +95,31 @@ class _StepDraft:
                     self.see)
 
 
+class _Fences:
+    """Tracks the code fences of a file, line by line."""
+
+    def __init__(self) -> None:
+        self.ticks = ""  # the open fence's backticks; "" outside
+        self.opened = 0  # its line number
+
+    def code(self, no: int, line: str) -> bool:
+        """Is `line` (number `no`) part of a fenced block, fences
+        included?"""
+        m = _FENCE.match(line)
+        if self.ticks:
+            if (m is not None and not m.group(2).strip()
+                    and len(m.group(1)) >= len(self.ticks)):
+                self.ticks = ""
+            return True
+        if m is not None:
+            self.ticks, self.opened = m.group(1), no
+            return True
+        return False
+
+
 def parse_guide(exercise: str, text: str) -> Guide:
-    """Parse a guide; raise GuideError naming ``<exercise>.txt:line``."""
-    name = exercise + ".txt"
+    """Parse a guide; raise GuideError naming ``<exercise>.md:line``."""
+    name = exercise + ".md"
 
     def fail(no: int, msg: str) -> GuideError:
         return GuideError("%s:%d: %s" % (name, no, msg))
@@ -102,6 +132,7 @@ def parse_guide(exercise: str, text: str) -> Guide:
     in_hints = False
     label: Optional[str] = None
     seen_content = False
+    fences = _Fences()
 
     def close(no: int) -> None:
         if cur is not None:
@@ -112,6 +143,9 @@ def parse_guide(exercise: str, text: str) -> Guide:
 
     for no, raw in enumerate(text.splitlines(), 1):
         line = raw.rstrip()
+        if cur is not None and not in_hints and fences.code(no, line):
+            cur.body.append(line)  # code, verbatim
+            continue
         if in_hints:
             if not line.strip():
                 continue
@@ -155,9 +189,7 @@ def parse_guide(exercise: str, text: str) -> Guide:
                 continue
             raise fail(no, "text outside a '## ' step")
 
-        if line.startswith(" "):
-            cur.body.append(line)  # code, verbatim
-        elif line.startswith("? ") or line == "?":
+        if line.startswith("? ") or line == "?":
             if cur.body or cur.predict or cur.see:
                 raise fail(no, "'? ' question lines must come first")
             cur.question.append(line[2:])
@@ -179,6 +211,8 @@ def parse_guide(exercise: str, text: str) -> Guide:
         elif line.strip() or cur.body:
             cur.body.append(line)  # prose; leading blanks are dropped
 
+    if fences.ticks:
+        raise fail(fences.opened, "code fence never closed")
     close(len(text.splitlines()))
     if not steps:
         raise GuideError("%s:1: no steps" % name)
@@ -186,10 +220,16 @@ def parse_guide(exercise: str, text: str) -> Guide:
 
 
 def parse_concept(name: str, text: str) -> Concept:
-    """A concept page: ``# Title`` on line 1, then plain text."""
+    """A concept page: ``# Title`` on line 1, then Markdown."""
     lines = text.splitlines()
     if not lines or not lines[0].startswith("# "):
-        raise GuideError("%s.txt:1: first line must be '# <Title>'" % name)
+        raise GuideError("%s.md:1: first line must be '# <Title>'" % name)
+    fences = _Fences()
+    for no, line in enumerate(lines[1:], 2):
+        fences.code(no, line.rstrip())
+    if fences.ticks:
+        raise GuideError("%s.md:%d: code fence never closed"
+                         % (name, fences.opened))
     body = lines[1:]
     while body and not body[0].strip():
         body.pop(0)
@@ -214,13 +254,13 @@ def _read(path: str) -> Optional[str]:
 
 def load_guide(exercise: str) -> Optional[Guide]:
     """The exercise's guide, or None when it has no file."""
-    text = _read(os.path.join(GUIDES_DIR, exercise + ".txt"))
+    text = _read(os.path.join(GUIDES_DIR, exercise + ".md"))
     return None if text is None else parse_guide(exercise, text)
 
 
 def load_concept(name: str) -> Optional[Concept]:
     """A concept page, or None when it has no file."""
-    text = _read(os.path.join(CONCEPTS_DIR, name + ".txt"))
+    text = _read(os.path.join(CONCEPTS_DIR, name + ".md"))
     return None if text is None else parse_concept(name, text)
 
 
@@ -228,7 +268,7 @@ def has_guide(exercise: str) -> bool:
     """An in-scope exercise with a guide file.  Only checks the file is
     there: a broken one is caught where it is opened (open_guide())."""
     return exercise in IN_SCOPE and os.path.isfile(
-        os.path.join(GUIDES_DIR, exercise + ".txt")
+        os.path.join(GUIDES_DIR, exercise + ".md")
     )
 
 

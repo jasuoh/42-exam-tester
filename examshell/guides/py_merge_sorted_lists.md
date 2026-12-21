@@ -14,8 +14,12 @@ subject forbids it.
 ? the input lists?
 One index for each list, pointing at its current front. Taking a
 value moves only its own list's index, one step forward.
-    a = [1, 4, 9]    i = 1    front of a: 4
-    b = [2, 3]       j = 0    front of b: 2
+
+```
+a = [1, 4, 9]    i = 1    front of a: 4
+b = [2, 3]       j = 0    front of b: 2
+```
+
 The 2 is next, and j becomes 1. Equal fronts? Take either one: the
 other waits for the next round, so every duplicate ends up in the
 result.
@@ -36,6 +40,7 @@ no smaller than anything you took.
 An empty list is one that has run out before you begin: the rule from
 the last step covers it, no special case needed. No lists at all merge
 into an empty list.
+
 And five lists instead of two: what does your two-index idea turn
 into? That choice is yours.
 

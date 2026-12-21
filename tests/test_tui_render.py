@@ -177,8 +177,9 @@ class ChartTests(unittest.TestCase):
 @unittest.skipUnless(HAVE_RICH, "rich not installed")
 class GuideStepViewTests(unittest.TestCase):
     GUIDE = (
-        "## First\n? Which rule decides?\nLength decides first.\n"
-        "    (2, 9) < (3, 0)\nsee: tuple-comparison\n\n"
+        "## First\n? Which rule decides, `a < b`?\nLength decides first.\n"
+        "\n```python\nx = (2, 9) < (3, 0)\n```\n\n**n * n** steps\n"
+        "see: tuple-comparison\n\n"
         "## Second\n? Smaller?\npredict: (3, 'b') < (3, 'a') = False\n"
         "Tie on 3, then 'b' > 'a'.\n"
     )
@@ -191,13 +192,17 @@ class GuideStepViewTests(unittest.TestCase):
                                                 None))
         self.assertIn("step 1 of 2", hidden)
         self.assertIn("First", hidden)
-        self.assertIn("Which rule decides?", hidden)
+        self.assertIn("Which rule decides, a < b?", hidden)
         self.assertNotIn("Length decides first.", hidden)
         self.assertNotIn("tuple-comparison", hidden)
         shown = text_of(render.guide_step_view(self._guide(), 0, True,
                                                None))
         self.assertIn("Length decides first.", shown)
-        self.assertIn("    (2, 9) < (3, 0)", shown)
+        # Markdown: a code block without its fence, bold without stars
+        self.assertIn("x = (2, 9) < (3, 0)", shown)
+        self.assertNotIn("```", shown)
+        self.assertIn("n * n steps", shown)
+        self.assertNotIn("**", shown)
         self.assertIn("tuple-comparison", shown)
 
     def test_predict_shows_verdict(self) -> None:

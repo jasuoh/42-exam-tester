@@ -7,9 +7,12 @@ Length decides first. Only words of the same length go on to the
 second rule. Only words still tied after that reach the third, and
 only words tied on everything fall back to rule 4: they stay in input
 order.
-    "fig" vs "melon"     length decides
-    "fig" vs "Ant"       same length, the word decides
-    "kiwi" vs "KIWI"     tied on every rule: input order decides
+
+```
+"fig" vs "melon"     length decides
+"fig" vs "Ant"       same length, the word decides
+"kiwi" vs "KIWI"     tied on every rule: input order decides
+```
 
 ## One comparison instead of three
 ? You could write an if/elif chain: length, then the word, then the
@@ -17,9 +20,13 @@ order.
 predict: (3, "b") < (3, "a") = False
 Python compares tuples item by item, from the left. The first pair
 that differs decides; later items only count on a tie.
-    (2, 9) < (3, 0)        True    2 < 3 decides, 9 is never looked at
-    (3, "b") < (3, "a")    False   tie on 3, then "b" > "a"
-    (3, "a") < (3, "a")    False   equal is not smaller
+
+```
+(2, 9) < (3, 0)        True    2 < 3 decides, 9 is never looked at
+(3, "b") < (3, "a")    False   tie on 3, then "b" > "a"
+(3, "a") < (3, "a")    False   equal is not smaller
+```
+
 One tuple per word, the rules in order, and a single `<` applies them
 all. Which values go into it, and how do you get each one from a word?
 see: tuple-comparison
@@ -32,6 +39,7 @@ No. Equal ignoring case means the same letters in the same places, so
 the same vowels too. Whenever the second rule ties, the vowel count
 ties as well: it can never decide anything. Counting vowels does no
 harm, but it changes no result.
+
 So words that tie on the first two rules are the same word up to
 case, like "kiwi" and "KIWI": exactly the ones rule 4 is about.
 
@@ -42,6 +50,7 @@ Bubble sort and insertion sort are short, and both are stable if they
 move a word only past a neighbour that is strictly greater. Move it
 past an equal one too and tied words swap places: rule 4 breaks.
 Selection sort, as usually written, is not stable.
+
 Name your own helper anything but sort: the forbidden-call check
 rejects every call named sort, yours included.
 see: sorting-by-hand

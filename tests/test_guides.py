@@ -71,12 +71,12 @@ class GuideTests(unittest.TestCase):
     def test_step_without_question_is_an_error(self) -> None:
         with self.assertRaises(guides.GuideError) as ctx:
             guides.parse_guide("ex", "## A\njust text\n")
-        self.assertIn("ex.txt:1", str(ctx.exception))
+        self.assertIn("ex.md:1", str(ctx.exception))
 
     def test_unknown_directive_is_an_error(self) -> None:
         with self.assertRaises(guides.GuideError) as ctx:
             guides.parse_guide("ex", "## A\n? q\nnote: oops\n")
-        self.assertIn("ex.txt:3", str(ctx.exception))
+        self.assertIn("ex.md:3", str(ctx.exception))
 
     def test_question_after_body_is_an_error(self) -> None:
         with self.assertRaises(guides.GuideError):
@@ -102,6 +102,39 @@ class GuideTests(unittest.TestCase):
         with self.assertRaises(guides.GuideError):
             guides.parse_concept("n", "no title\n")
 
+    def test_fenced_code_is_kept_verbatim(self) -> None:
+        text = ("## A\n? q\nbefore\n```python\nsee: x\n## y\n"
+                "? not a question\n    indented = 1\n```\nafter\n")
+        s = guides.parse_guide("ex", text).steps[0]
+        self.assertEqual(s.body, ["before", "```python", "see: x", "## y",
+                                  "? not a question", "    indented = 1",
+                                  "```", "after"])
+        self.assertEqual((s.see, len(guides.parse_guide("ex", text).steps)),
+                         ([], 1))
+
+    def test_a_fence_closes_only_on_a_bare_fence(self) -> None:
+        text = "## A\n? q\n```\n```python\nsee: x\n````\nsee: y\n"
+        s = guides.parse_guide("ex", text).steps[0]
+        self.assertEqual(s.body[-2:], ["see: x", "````"])
+        self.assertEqual(s.see, ["y"])
+
+    def test_unclosed_fence_is_an_error(self) -> None:
+        with self.assertRaises(guides.GuideError) as ctx:
+            guides.parse_guide("ex", "## A\n? q\ntext\n```\ncode\n")
+        self.assertIn("ex.md:4", str(ctx.exception))
+        self.assertIn("fence", str(ctx.exception))
+        with self.assertRaises(guides.GuideError) as ctx:
+            guides.parse_concept("n", "# T\n\n```python\nx = 1\n")
+        self.assertIn("n.md:3", str(ctx.exception))
+
+    def test_concept_page_keeps_fenced_comments(self) -> None:
+        c = guides.parse_concept(
+            "n", "# Title\n\n```python\n# a comment\n```\n")
+        self.assertEqual(c.body, ["```python", "# a comment", "```"])
+        with self.assertRaises(guides.GuideError) as ctx:
+            guides.parse_concept("n", "no title\n")
+        self.assertIn("n.md:1", str(ctx.exception))
+
     def test_missing_file_is_none(self) -> None:
         self.assertIsNone(guides.load_guide("no_such_exercise_xyz"))
         self.assertIsNone(guides.load_concept("no-such-concept-xyz"))
@@ -110,25 +143,25 @@ class GuideTests(unittest.TestCase):
         # the screens catch only GuideError: a file that isn't UTF-8 or
         # can't be read must fall back like a malformed one, not crash
         with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "py_x.txt")
+            path = os.path.join(tmp, "py_x.md")
             with open(path, "wb") as fh:
                 fh.write(b"## step\n? \xff\xfe\n")
             with mock.patch.object(guides, "GUIDES_DIR", tmp):
-                with self.assertRaisesRegex(guides.GuideError, "py_x.txt"):
+                with self.assertRaisesRegex(guides.GuideError, "py_x.md"):
                     guides.load_guide("py_x")
-            os.mkdir(os.path.join(tmp, "py_dir.txt"))
+            os.mkdir(os.path.join(tmp, "py_dir.md"))
             with mock.patch.object(guides, "GUIDES_DIR", tmp):
                 with self.assertRaisesRegex(guides.GuideError, "py_dir"):
                     guides.load_guide("py_dir")
 
 
-def _txt_files(folder: str) -> List[str]:
+def _md_files(folder: str) -> List[str]:
     return sorted(os.path.join(folder, f) for f in os.listdir(folder)
-                  if f.endswith(".txt"))
+                  if f.endswith(".md"))
 
 
 def _names(folder: str) -> List[str]:
-    return [os.path.basename(p)[:-4] for p in _txt_files(folder)]
+    return [os.path.basename(p)[:-3] for p in _md_files(folder)]
 
 
 def _banks() -> Dict[str, Dict[str, object]]:
@@ -183,8 +216,8 @@ class GuideContentTests(unittest.TestCase):
             self.assertIsNotNone(guides.load_concept(concept))
 
     def test_lines_fit_and_have_no_trailing_space(self) -> None:
-        paths = (_txt_files(guides.GUIDES_DIR)
-                 + _txt_files(guides.CONCEPTS_DIR))
+        paths = (_md_files(guides.GUIDES_DIR)
+                 + _md_files(guides.CONCEPTS_DIR))
         for path in paths:
             with open(path, encoding="utf-8") as fh:
                 for no, line in enumerate(fh.read().splitlines(), 1):
@@ -193,12 +226,31 @@ class GuideContentTests(unittest.TestCase):
                     self.assertEqual(line, line.rstrip(), where)
                     self.assertNotIn("\t", line, where)
 
+    def test_code_is_fenced(self) -> None:
+        # Markdown reads an indented line as code and joins the lines of
+        # a paragraph: code goes in fences, never indented, and a fence
+        # says python (code) or nothing (a trace or a table)
+        paths = (_md_files(guides.GUIDES_DIR)
+                 + _md_files(guides.CONCEPTS_DIR))
+        for path in paths:
+            with open(path, encoding="utf-8") as fh:
+                fence = False
+                for no, line in enumerate(fh.read().splitlines(), 1):
+                    where = "%s:%d" % (os.path.basename(path), no)
+                    if line.startswith("```"):
+                        if not fence:
+                            self.assertIn(line, ("```", "```python"), where)
+                        fence = not fence
+                    elif not fence:
+                        self.assertFalse(line.startswith(" "), where)
+                self.assertFalse(fence, path)
+
     def test_guides_never_define_the_exercise_function(self) -> None:
         functions = [str(e["function"]) for n, e in _banks().items()
                      if n in guides.IN_SCOPE]
         defs = re.compile(r"\bdef\s+(%s)\s*\(" % "|".join(functions))
-        paths = (_txt_files(guides.GUIDES_DIR)
-                 + _txt_files(guides.CONCEPTS_DIR))
+        paths = (_md_files(guides.GUIDES_DIR)
+                 + _md_files(guides.CONCEPTS_DIR))
         for path in paths:
             with open(path, encoding="utf-8") as fh:
                 self.assertIsNone(defs.search(fh.read()), path)

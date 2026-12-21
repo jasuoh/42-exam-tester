@@ -22,8 +22,16 @@ from typing import (
 )
 
 from rich import box
-from rich.console import Console, Group, RenderableType
+from rich.console import (
+    Console,
+    ConsoleOptions,
+    Group,
+    RenderableType,
+    RenderResult,
+)
+from rich.markdown import CodeBlock, Markdown
 from rich.panel import Panel
+from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
@@ -215,6 +223,39 @@ def waiting_view(message: str) -> Text:
 
 
 # ── learn ────────────────────────────────────────────────────────────
+# rich's "ansi_dark" colours code with the terminal's own ANSI palette
+# and no background, like the rest of the app (Textual "ansi-dark"); a
+# pygments theme would paint its own colours and background.
+CODE_THEME = "ansi_dark"
+
+
+class _GuideCode(CodeBlock):
+    """A fenced block indented like a guide's code used to be, with no
+    blank padding row above and below: rich's own padding adds one to
+    the gap Markdown leaves between blocks anyway."""
+
+    def __rich_console__(
+        self, console: Console, options: ConsoleOptions
+    ) -> RenderResult:
+        yield Syntax(
+            str(self.text).rstrip(),
+            self.lexer_name,
+            theme=self.theme,
+            word_wrap=True,
+            padding=(0, 0, 0, 4),
+        )
+
+
+class _GuideMarkdown(Markdown):
+    elements = dict(Markdown.elements, fence=_GuideCode,
+                    code_block=_GuideCode)
+
+
+def markdown(lines: Sequence[str]) -> Markdown:
+    """A guide's or concept page's raw Markdown lines, rendered."""
+    return _GuideMarkdown("\n".join(lines), code_theme=CODE_THEME)
+
+
 def guide_step_view(
     guide: guides.Guide, index: int, revealed: bool, answer: Optional[str]
 ) -> Group:
@@ -226,7 +267,7 @@ def guide_step_view(
         Text("step %d of %d" % (index + 1, len(guide.steps)), style="dim"),
         Text(step.title, style="bold"),
         Text(""),
-        Text("\n".join(step.question)),
+        markdown(step.question),
     ]
     if step.predict is not None:
         expr, expected = step.predict
@@ -246,7 +287,7 @@ def guide_step_view(
         lines += [Text(""), Text("space to reveal", style="dim")]
         return Group(*lines)
     if step.body:
-        lines += [Text(""), Text("\n".join(step.body))]
+        lines += [Text(""), markdown(step.body)]
     if step.see:
         lines += [
             Text(""),

@@ -42,7 +42,7 @@ packages = ["examshell", "examshell.tui", "c_exam"]
 [tool.setuptools.package-data]
 # the translated subjects (examshell/subject_lang.py) and the Learn
 # guides with their concept pages (examshell/guides.py)
-examshell = ["subjects/*/*.txt", "guides/*.txt", "guides/concepts/*.txt"]
+examshell = ["subjects/*/*.txt", "guides/*.md", "guides/concepts/*.md"]
 
 [tool.ruff]
 line-length = 79

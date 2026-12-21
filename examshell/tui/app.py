@@ -294,7 +294,7 @@ class HelpModal(ModalScreen[None]):
 
 
 class ConceptModal(ModalScreen[None]):
-    """`c` in a guide: one concept page, plain reading."""
+    """`c` in a guide: one concept page, its Markdown rendered."""
 
     BINDINGS = [
         Binding("escape", "dismiss", "close"),
@@ -313,7 +313,7 @@ class ConceptModal(ModalScreen[None]):
                 classes="modal-question",
             )
             with VerticalScroll(id="concept-body"):
-                yield Copyable(Text("\n".join(self.concept.body)))
+                yield Copyable(render.markdown(self.concept.body))
             yield Static("esc to close", classes="modal-hint")
 
 
