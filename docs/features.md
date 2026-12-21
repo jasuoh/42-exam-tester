@@ -93,9 +93,9 @@ never contain the solution. The first time you open an exercise in Practice
 the app offers its guide once; `l` opens it any time. Progress marks the
 guides you've read.
 
-In Practice (and Learn) a hint follows the 2nd failed attempt in a row —
-where it fails — and a second one from the 3rd — which idea it touches.
-None of this exists in the exam.
+In Practice, My gaps, drill and Learn a hint follows the 2nd failed attempt
+in a row — where it fails — and a second one from the 3rd — which idea it
+touches. None of this exists in the exam.
 
 ## Practice
 
@@ -108,7 +108,8 @@ None of this exists in the exam.
   `repeated spaces`, `INT_MIN`, `no arguments` …), never guess at your bug.
 - **Stuck?** On Python Rank 03 / 04 a Learn hint comes after the 2nd and 3rd
   fail in a row (see [Learn](#learn-beta)); elsewhere, fail the same
-  exercise three times in a row and the result ends with a one-line hint — a push, never the answer. Never in the exam.
+  exercise three times in a row and the result ends with a one-line hint —
+  a push, never the answer. Never in the exam.
 - **My gaps:** up to five exercises from your history — weak spots first
   (at most half), then never tried, then what you passed longest ago.
   Only exercises the exam can draw.
@@ -120,8 +121,8 @@ None of this exists in the exam.
 <p align="center"><img src="img/tui-progress.svg" alt="Progress: readiness per level and practice history" width="720"></p>
 
 Every exercise the exam can draw, level by level: passed at least once,
-tried but never passed, never tried. Exercises whose Learn guide you've opened say "guide read". Below it: attempts, pass rate, streak,
-the last four weeks and your exam times. A pass in the exam, in practice or
+tried but never passed, never tried. Exercises whose Learn guide you've opened say "guide read". Below it:
+attempts, pass rate, streak, the last four weeks and your exam times. A pass in the exam, in practice or
 via `--grade` all count. All of it comes from `stats.jsonl`, which never
 leaves your machine (unless you sync it).
 

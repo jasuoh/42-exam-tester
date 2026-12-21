@@ -283,8 +283,29 @@ def seen_guides() -> List[str]:
 
 
 def seen_guide(exercise: str) -> bool:
-    """Was the guide offered (or opened) on this device already?"""
+    """Was the guide opened on this device?"""
     return exercise in seen_guides()
+
+
+def declined_guides() -> List[str]:
+    """The exercises whose first-open offer was answered no."""
+    declined = settings.load_config().get("guides_declined")
+    if not isinstance(declined, list):
+        return []
+    return [name for name in declined if isinstance(name, str)]
+
+
+def offered(exercise: str) -> bool:
+    """Was the guide offered already?  Opening it or saying no both
+    count, so the offer is asked once."""
+    return seen_guide(exercise) or exercise in declined_guides()
+
+
+def mark_guide_declined(exercise: str) -> None:
+    """Remember a no, so the offer is not repeated.  Best-effort."""
+    declined = declined_guides()
+    if exercise not in declined:
+        settings.update_config("guides_declined", declined + [exercise])
 
 
 def mark_guide_seen(exercise: str) -> None:

@@ -682,15 +682,16 @@ class PickerScreen(AppScreen[None]):
 
     def open_practice(self, name: str, screen: PracticeScreen) -> None:
         """Practise `name` — the first time an exercise with a guide is
-        opened, offer the guide (once: either answer is remembered)."""
-        if not guides.has_guide(name) or guides.seen_guide(name):
+        opened, offer the guide (once: a no is remembered, a yes opens it)."""
+        if not guides.has_guide(name) or guides.offered(name):
             self.app.push_screen(screen)
             return
 
         def answered(yes: Optional[bool]) -> None:
             if yes is None:  # esc: back to the list, not answered
                 return
-            guides.mark_guide_seen(name)
+            if not yes:  # a yes is remembered by open_guide()
+                guides.mark_guide_declined(name)
             # practice first, the guide over it: esc in the guide comes
             # back to this screen, a drill with its queue
             self.app.push_screen(screen)

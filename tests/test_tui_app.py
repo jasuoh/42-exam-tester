@@ -803,7 +803,10 @@ class TuiLearnTests(_Isolated, unittest.IsolatedAsyncioTestCase):
             practice = app.screen
             assert isinstance(practice, tui_app.PracticeScreen)
             self.assertEqual(practice.mode, "practice")
-            self.assertTrue(guides.seen_guide("py_cryptic_sorter"))
+            self.assertFalse(guides.seen_guide("py_cryptic_sorter"))
+            self.assertTrue(guides.offered("py_cryptic_sorter"))
+            # Progress marks guides_seen only: a no leaves no "guide read"
+            self.assertEqual(guides.seen_guides(), [])
             await pilot.press("escape")
             await pilot.pause()
             await pilot.press("enter")  # the same row again: no question
