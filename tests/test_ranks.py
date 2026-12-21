@@ -20,7 +20,7 @@ from unittest import mock
 from examshell import examshell, grader, layout, ranks, settings
 from examshell.grader import Report
 from examshell.training_bank import TRAINING_EXERCISES
-from tests import write_solution
+from tests import chdir_temp, write_solution
 
 
 def _cfg(rendu: str, **overrides: Any) -> examshell.Config:
@@ -133,6 +133,7 @@ class BankShapeTests(unittest.TestCase):
 class UseRankTests(unittest.TestCase):
     def setUp(self) -> None:
         self.addCleanup(examshell.use_rank)  # back to the default
+        chdir_temp(self)  # main() migrates ./rendu and ./c_rendu
 
     def test_switching_rebinds_every_global_the_module_reads(self) -> None:
         examshell.use_rank("05")
@@ -196,8 +197,10 @@ class LastExamTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.addCleanup(examshell.use_rank)
-        # main() creates the solution folder; keep it out of the CWD
+        # main() creates the solution folder and migrates the other
+        # tester's default one (./c_rendu); keep both out of the CWD
         self.rendu = os.path.join(tmp.name, "rendu")
+        chdir_temp(self)
 
     def _main(self, *argv: str) -> int:
         with contextlib.redirect_stdout(io.StringIO()):

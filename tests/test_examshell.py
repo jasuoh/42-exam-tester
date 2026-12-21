@@ -26,7 +26,7 @@ from examshell import ui
 from examshell import examshell, stats
 from examshell.exam_bank import EXERCISES, N_LEVELS
 from examshell.training_bank import DIFFICULTIES, TRAINING_EXERCISES
-from tests import write_solution
+from tests import chdir_temp, write_solution
 
 
 def _cfg(rendu: str, **overrides: Any) -> examshell.Config:
@@ -438,6 +438,9 @@ class TrainCliCaseTests(unittest.TestCase):
     computed right above it for the difficulty check — regression test for
     that inconsistency (c_exam/examshell.py's main() has the identical
     bug/fix)."""
+
+    def setUp(self) -> None:
+        chdir_temp(self)  # main() migrates the default ./c_rendu
 
     def test_train_resolves_an_uppercase_exercise_name(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(

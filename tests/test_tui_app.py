@@ -28,7 +28,7 @@ from examshell import (
 )
 from examshell.grader import Report
 from examshell.tui import clipboard
-from tests import write_solution
+from tests import chdir_temp, write_solution
 
 HAVE_TEXTUAL = tui.available()
 if HAVE_TEXTUAL:
@@ -81,6 +81,7 @@ class _Isolated(_Base):
         self.addCleanup(tmp.cleanup)
         self.rendu = os.path.join(tmp.name, "rendu")
         os.makedirs(self.rendu)
+        chdir_temp(self)  # switching exams opens the default c_rendu/
         for module, name, value in (
             (stats, "STATS_PATH", os.path.join(tmp.name, "stats.jsonl")),
             (stats, "DATA_DIR", tmp.name),

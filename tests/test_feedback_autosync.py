@@ -20,6 +20,7 @@ from c_exam import examshell as c_shell
 from examshell import examshell as py_shell
 from examshell import ui
 from examshell import feedback, settings, shell_common, sync
+from tests import chdir_temp
 
 HAVE_GIT = shutil.which("git") is not None
 
@@ -133,6 +134,7 @@ class AutoSyncTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
+        chdir_temp(self)  # sync also carries the default ./rendu
         self.url = os.path.join(self.tmp, "remote.git")
         subprocess.run(["git", "init", "-q", "--bare", self.url], check=True)
         self.home = os.path.join(self.tmp, "home")

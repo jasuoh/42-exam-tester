@@ -31,7 +31,7 @@ from c_exam import examshell
 from c_exam.bank import EXERCISES, N_LEVELS
 from c_exam.training_bank import DIFFICULTIES, TRAINING_EXERCISES
 from examshell import stats
-from tests import write_solution
+from tests import chdir_temp, write_solution
 
 HAVE_CC = shutil.which("cc") is not None
 skip_without_cc = unittest.skipUnless(HAVE_CC, "no C compiler on PATH")
@@ -462,6 +462,9 @@ class GradeExerciseHintTests(unittest.TestCase):
 class TrainCliCaseTests(unittest.TestCase):
     """Mirrors tests/test_examshell.py's class of the same name — same
     fix, same regression, both examshell.py's own --train handling."""
+
+    def setUp(self) -> None:
+        chdir_temp(self)  # main() migrates the default ./rendu
 
     def test_train_resolves_an_uppercase_exercise_name(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
