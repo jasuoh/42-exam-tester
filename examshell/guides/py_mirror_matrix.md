@@ -20,12 +20,12 @@ A one-column matrix like [[1], [2], [3]] tells the two apart: left
 and right changes nothing in it, top and bottom does.
 
 ## New, or the same one?
-? row[::-1] and row.reverse() both turn a row around. What does each
-? do to the matrix you were given?
+? However you turn a row around: do you get a new row, or is the row
+? inside the matrix you were given turned itself?
 predict: [1, 2, 3].reverse() = None
-A slice builds a new list and leaves the row alone. reverse() turns
-the row itself around and returns None, so `row = row.reverse()`
-leaves you with None.
+It depends on the tool. A slice builds a new list and leaves the row
+alone. reverse() turns the row itself around and returns None, so
+`row = row.reverse()` leaves you with None.
 
 The caller still holds the matrix it passed in. Reverse its rows in
 place and you change the caller's data: the subject asks for a NEW

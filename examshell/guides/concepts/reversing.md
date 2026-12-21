@@ -19,7 +19,7 @@ nums.reverse()             # nums is now [3, 2, 1]
 ```
 
 Strings cannot change, so they have no reverse() method: slicing or
-reversed() are the only ways. reversed("abc") is not a string; turn
+reversed() are the usual ways. reversed("abc") is not a string; turn
 it into one with "".join(reversed("abc")).
 
 The classic trap is keeping the result of reverse():

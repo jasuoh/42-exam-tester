@@ -21,9 +21,6 @@ for n in nums:
         kept.append(n)
 ```
 
-The same works on strings, one character at a time: `in` asks whether
-a character occurs in a string, and `+` glues a character to the end.
-
 `in` on a list or a string looks at every item until it finds one, so
 for long inputs a separate set of seen values is faster: a set answers
 `in` in one step. The set only remembers; the order still comes from
@@ -35,6 +32,6 @@ order can change from one run of Python to the next. Sorting the set
 gives sorted order, which is not the order of the input either.
 
 ```
-set([3, 1, 3, 2, 1])       {1, 2, 3}    the 3 that came first is gone
+set([3, 1, 3, 2, 1])       {1, 2, 3}    3 came first; the set forgot
 list(dict.fromkeys(nums))  [3, 1, 2]    dict keys keep insertion order
 ```

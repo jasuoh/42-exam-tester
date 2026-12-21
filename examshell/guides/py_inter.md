@@ -48,7 +48,8 @@ r  new        "letr"
 ```
 
 In this exercise a character needs two answers before you keep it.
-Which two, and does it matter which you ask first?
+Which two? Their order does not matter: both are plain yes-or-no
+questions, and neither changes anything.
 
 ## Empty strings and odd characters
 ? What if s1 is empty? What if s2 is empty? Does either need its own
