@@ -764,6 +764,8 @@ class TuiLearnTests(_Isolated, unittest.IsolatedAsyncioTestCase):
             learn = app.screen
             assert isinstance(learn, tui_app.LearnScreen)
             self.assertEqual(sorted(e[2] for e in learn.entries), guided)
+            levels = [e[1] for e in learn.entries]
+            self.assertEqual(levels, sorted(levels))  # level order
             table: DataTable[str] = learn.query_one("#table", DataTable)
             self.assertNotIn("guide read", str(table.get_row_at(0)))
             await pilot.press("enter")
@@ -815,6 +817,32 @@ class TuiLearnTests(_Isolated, unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             self.assertIsInstance(app.screen, tui_app.GuideScreen)
             self.assertTrue(guides.seen_guide("py_cryptic_sorter"))
+            await pilot.press("escape")  # back to the practice it offered
+            await pilot.pause()
+            practice = app.screen
+            assert isinstance(practice, tui_app.PracticeScreen)
+            self.assertEqual(practice.mode, "practice")
+            await pilot.press("escape")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, tui_app.PickerScreen)
+
+    async def test_yes_from_my_gaps_keeps_the_drill(self) -> None:
+        app = tui_app.ExamShellApp(py_shell, _cfg(self.rendu))
+        async with app.run_test(size=(120, 36)) as pilot:
+            app.push_screen(tui_app.PickerScreen("gaps"))
+            await pilot.pause()
+            await pilot.press("enter")  # the first gap has a guide
+            await pilot.pause()
+            self.assertIsInstance(app.screen, tui_app.ConfirmModal)
+            await pilot.press("y")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, tui_app.GuideScreen)
+            await pilot.press("escape")
+            await pilot.pause()
+            drill = app.screen
+            assert isinstance(drill, tui_app.PracticeScreen)
+            self.assertEqual(drill.mode, "drill")
+            self.assertEqual(len(drill.queue or []), shell_common.DRILL_SIZE)
 
     async def test_exam_never_offers_a_guide(self) -> None:
         # every exercise "has" a guide: whatever the exam draws

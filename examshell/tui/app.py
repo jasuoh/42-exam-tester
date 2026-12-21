@@ -440,7 +440,7 @@ class MenuScreen(AppScreen[None]):
             for name in guides.IN_SCOPE
             if name in sh.ALL_EXERCISES
         ):
-            items = items[1:]
+            items = [item for item in items if item[0] != "learn"]
         menu = self.query_one("#menu", OptionList)
         # keep the entry highlighted, not its index: Learn comes and goes
         # with a switch of exam
@@ -691,10 +691,11 @@ class PickerScreen(AppScreen[None]):
             if yes is None:  # esc: back to the list, not answered
                 return
             guides.mark_guide_seen(name)
+            # practice first, the guide over it: esc in the guide comes
+            # back to this screen, a drill with its queue
+            self.app.push_screen(screen)
             if yes:
-                open_guide(self.app, name)
-            else:
-                self.app.push_screen(screen)
+                open_guide(self.app, name, fallback=False)
 
         self.app.push_screen(ConfirmModal(GUIDE_OFFER), answered)
 
