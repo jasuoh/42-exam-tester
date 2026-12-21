@@ -484,8 +484,11 @@ def stats_overview(
     return Group(*blocks)
 
 
-def per_exercise_view(summary: Dict[str, Any]) -> RenderableType:
-    """Every exercise you've graded, by pass rate (worst first)."""
+def per_exercise_view(
+    summary: Dict[str, Any], guides_read: Sequence[str] = ()
+) -> RenderableType:
+    """Every exercise you've graded, by pass rate (worst first).  A dim
+    "guide read" marks the exercises whose Learn guide you opened."""
     if not summary["per_exercise"]:
         return Text(
             "no grading history yet — practice something first",
@@ -502,8 +505,11 @@ def per_exercise_view(summary: Dict[str, Any]) -> RenderableType:
     for name, row in rows:
         rate = row["passes"] / float(row["attempts"])
         style = OK if rate >= 0.8 else "yellow" if rate >= 0.4 else KO
+        label = Text(name)
+        if name in guides_read and guides.has_guide(name):
+            label.append("  guide read", style="dim")
         per.add_row(
-            name,
+            label,
             bar(row["passes"], row["attempts"], 16, style),
             "%d/%d" % (row["passes"], row["attempts"]),
         )

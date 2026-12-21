@@ -10,6 +10,11 @@ below as a GitHub Release. Entries before 0.2.0 are grouped by date.
 ## 1.0.1 — unreleased
 
 ### Added
+- **Learn (beta):** guided walkthroughs for the Python Rank 03 and 04
+  exam exercises — a question first, `space` reveals the answer, `b`
+  back, `c` a concept page, `l` from Practice. Hints after the 2nd and 3rd
+  failed attempt in Practice. Progress marks the guides you've read.
+  Nothing of it in the exam.
 - **Exam-start checklist:** your file's path, push the whole folder after
   every exercise, save the file — shown once when an exam starts or
   resumes, and again when grading finds no file.

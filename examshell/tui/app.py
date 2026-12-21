@@ -1422,7 +1422,7 @@ class ProgressScreen(AppScreen[None]):
             )
         )
         self.query_one("#per-exercise", Static).update(
-            render.per_exercise_view(summary)
+            render.per_exercise_view(summary, guides.seen_guides())
         )
 
     def action_practice_gaps(self) -> None:

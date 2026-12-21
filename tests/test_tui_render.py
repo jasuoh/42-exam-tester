@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import unittest
+from unittest import mock
 from typing import Any, cast
 
 try:
@@ -165,6 +166,25 @@ class ChartTests(unittest.TestCase):
         self.assertLess(out.index("bad"), out.index("good"))
         empty = render.per_exercise_view({"per_exercise": {}})
         self.assertIn("no grading history", text_of(empty))
+
+    def test_progress_marks_guide_read(self) -> None:
+        summary = {
+            "per_exercise": {
+                "py_a": {"passes": 1, "attempts": 2},
+                "py_b": {"passes": 1, "attempts": 2},
+                "py_c": {"passes": 1, "attempts": 2},
+            }
+        }
+        with mock.patch.object(
+            guides, "has_guide", lambda name: name != "py_c"
+        ):
+            out = text_of(
+                render.per_exercise_view(summary, ["py_a", "py_c"])
+            )
+        lines = {ln.split()[0]: ln for ln in out.splitlines() if ln.strip()}
+        self.assertIn("guide read", lines["py_a"])
+        self.assertNotIn("guide read", lines["py_b"])  # not read
+        self.assertNotIn("guide read", lines["py_c"])  # no guide exists
 
     def test_stepper(self) -> None:
         class S(object):

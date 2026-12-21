@@ -30,6 +30,14 @@ folder per exercise, like the real exam; `e` in the app opens the
 file in your editor (a stub with the right signature first), `g` grades it.
 
 
+## 🎓 Learn (beta)
+
+Rank 03 and 04 have guided walkthroughs in the app: **Learn** at the top of
+the menu, or `l` in Practice. Each step asks a question first; `space`
+reveals the answer, `b` goes back, `c` opens a concept page. In Practice a
+hint comes after the 2nd and 3rd failed attempt in a row. Rank 05 has no
+guides, and none of it exists in the exam. Details: [features](features.md#learn-beta).
+
 ## 🎯 How the exam works
 
 1. **Every level, in order** 1 → N — six of them on Rank 03, four on Rank

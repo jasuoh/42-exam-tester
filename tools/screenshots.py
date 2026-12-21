@@ -32,6 +32,7 @@ sys.path.insert(0, ROOT)
 
 from c_exam import bank as c_bank  # noqa: E402
 from c_exam import examshell as c_shell  # noqa: E402
+from examshell import examshell as py_shell  # noqa: E402
 from examshell import stats  # noqa: E402
 from examshell.tui.app import ExamScreen, ExamShellApp  # noqa: E402
 from textual.screen import Screen  # noqa: E402
@@ -127,10 +128,21 @@ async def shoot() -> None:
         fh.write(BUGGY_FIRST_WORD)
     fake_history()
 
+    # the menu is shot on Python Rank 03: Learn is not offered for C
+    py_cfg = argparse.Namespace(
+        rendu=os.path.join(workdir, "rendu"), timeout=5, fuzz=8,
+        strict_imports=False, strict=False, show_fails=3, diff=False,
+        seed=4, relaxed=False, time_limit=None, no_update_check=True,
+        blind=False,
+    )
+    menu_app = ExamShellApp(py_shell, py_shell.Config(py_cfg))
+    async with menu_app.run_test(size=SIZE) as pilot:
+        await pilot.pause()
+        menu_app.save_screenshot(os.path.join(OUT, "tui-menu.svg"))
+
     app = ExamShellApp(c_shell, config(rendu))
     async with app.run_test(size=SIZE) as pilot:
         await pilot.pause()
-        app.save_screenshot(os.path.join(OUT, "tui-menu.svg"))
 
         app.push_screen(_screen("ProgressScreen"))
         await pilot.pause()
