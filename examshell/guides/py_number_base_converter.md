@@ -87,5 +87,5 @@ is yours.
 1: It fails on a number with a space around it. The answer is "ERROR".
 2: Only digits and one leading "-" are allowed; int() accepts far more.
 [default]
-1: It fails on input int() reads but the subject rejects, like a "+" sign.
-2: int() lets "+", "_" and "0x" through: check every digit yourself.
+1: "ERROR" for a good number, or a value for a bad one? Try "-0", "+1", base 37.
+2: Check digits, bases yourself (int() allows "+", "_", "0x"); then 0, the sign.
