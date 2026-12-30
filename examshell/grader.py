@@ -31,10 +31,12 @@ import json
 import os
 import random
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
+import tokenize
 from typing import (
     Any,
     Callable,
@@ -84,27 +86,35 @@ def _free_globals(
 # ══════════════════════════════════════════════════════════════
 def deep_eq(a: object, b: object) -> bool:
     """Type-strict, recursive equality: True is not 1, (1,) is not [1]."""
-    if isinstance(a, bool) or isinstance(b, bool):
-        return a is b
-    if isinstance(a, list) and isinstance(b, list):
+    if type(a) is bool or type(b) is bool:
+        return type(a) is type(b) and a is b
+    if type(a) is list and type(b) is list:
         return len(a) == len(b) and all(deep_eq(x, y) for x, y in zip(a, b))
     # Tuples need their own branch for the same reason lists do: the
     # fallback below would fall through to `a == b`, and Python's tuple
     # equality is not type-strict about what's inside ((1,) == (True,)).
     # A tuple/list mismatch still lands on the type check below.
-    if isinstance(a, tuple) and isinstance(b, tuple):
+    if type(a) is tuple and type(b) is tuple:
         return len(a) == len(b) and all(deep_eq(x, y) for x, y in zip(a, b))
-    if isinstance(a, dict) and isinstance(b, dict):
-        return a.keys() == b.keys() and all(deep_eq(a[k], b[k]) for k in a)
-    if isinstance(a, float) or isinstance(b, float):
-        return (
-            isinstance(a, (int, float))
-            and isinstance(b, (int, float))
-            and a == b
-        )
+    if type(a) is dict and type(b) is dict:
+        if len(a) != len(b):
+            return False
+        for k, v in a.items():
+            matched = False
+            for bk, bv in b.items():
+                if deep_eq(k, bk):
+                    if not deep_eq(v, bv):
+                        return False
+                    matched = True
+                    break
+            if not matched:
+                return False
+        return True
+    if type(a) is float or type(b) is float:
+        return type(a) in (int, float) and type(b) in (int, float) and a == b
     if type(a) is not type(b):
         return False
-    return a == b
+    return bool(a == b)
 
 
 def short_repr(value: object, limit: int = 150) -> str:
@@ -137,17 +147,70 @@ def decode_value(value: Any) -> Any:
     return value
 
 
-for _helper in (deep_eq, short_repr, decode_value):
-    _extra = _free_globals(_helper, allow=(_helper.__name__,))
+def encode_got(value: Any, depth: int = 0) -> Any:
+    """Pack a student return value for the JSON trip back to the parent.
+
+    Only exact built-in types round-trip as structured values; subclasses,
+    non-finite floats, custom objects, and deeply nested/cyclic containers
+    become an opaque raw marker carrying `short_repr(value)` so they can
+    never spoof `deep_eq()` in the parent.
+    """
+    if depth > 64:
+        return {"__examshell__": "raw", "repr": short_repr(value)}
+    t = type(value)
+    if value is None or t is bool or t is int or t is str:
+        return value
+    if t is float:
+        if value == value and value - value == 0.0:
+            return value
+        return {"__examshell__": "raw", "repr": short_repr(value)}
+    if t is list:
+        out: List[Any] = []
+        for item in value:
+            enc = encode_got(item, depth + 1)
+            if isinstance(enc, dict) and enc.get("__examshell__") == "raw":
+                return {"__examshell__": "raw", "repr": short_repr(value)}
+            out.append(enc)
+        return out
+    if t is tuple:
+        items: List[Any] = []
+        for item in value:
+            enc = encode_got(item, depth + 1)
+            if isinstance(enc, dict) and enc.get("__examshell__") == "raw":
+                return {"__examshell__": "raw", "repr": short_repr(value)}
+            items.append(enc)
+        return {"__examshell__": "tuple", "items": items}
+    if t is dict:
+        pairs: List[List[Any]] = []
+        for k, v in value.items():
+            ek = encode_got(k, depth + 1)
+            ev = encode_got(v, depth + 1)
+            if (isinstance(ek, dict) and ek.get("__examshell__") == "raw") or (
+                isinstance(ev, dict) and ev.get("__examshell__") == "raw"
+            ):
+                return {"__examshell__": "raw", "repr": short_repr(value)}
+            pairs.append([ek, ev])
+        return {"__examshell__": "dict", "items": pairs}
+    return {"__examshell__": "raw", "repr": short_repr(value)}
+
+
+for _helper, _allow in (
+    (deep_eq, ("deep_eq",)),
+    (short_repr, ("short_repr",)),
+    (decode_value, ("decode_value",)),
+    (encode_got, ("encode_got", "short_repr")),
+):
+    _extra = _free_globals(_helper, allow=_allow)
     if _extra:  # pragma: no cover
         raise AssertionError(
             "grader.%s must be self-contained, found: %s"
             % (_helper.__name__, _extra)
         )
 _RUNNER_HELPERS_SRC = "\n\n".join(
-    inspect.getsource(h) for h in (deep_eq, short_repr, decode_value)
+    inspect.getsource(h)
+    for h in (deep_eq, short_repr, decode_value, encode_got)
 )
-del _helper, _extra
+del _helper, _allow, _extra
 
 
 def encode_value(value: Any) -> Any:
@@ -353,9 +416,10 @@ def build_tests(
 
     for args in ex["cases"]:
         add(args, True)
+    fuzz_rng = rng if rng is not None else random.Random()
     for _ in range(fuzz):
         try:
-            args = ex["fuzz"](rng)
+            args = ex["fuzz"](fuzz_rng)
         except Exception as exc:
             raise BankError(
                 "%s: fuzzer crashed (%s: %s)"
@@ -365,18 +429,25 @@ def build_tests(
     return tests
 
 
+def _read_python_source(path: str) -> str:
+    """Read a Python source file honoring PEP 263 encoding cookies, just
+    like Python's own import loader."""
+    with tokenize.open(path) as fh:
+        return fh.read()
+
+
 # ══════════════════════════════════════════════════════════════
 #  STATIC CHECK  ·  imports
 # ══════════════════════════════════════════════════════════════
 def find_imports(path: str) -> List[Tuple[int, str]]:
-    """Real import statements only — strings and comments do not count,
-    nor does `from __future__ import ...`: a compiler directive, not an
-    import, and what makes the stub's `list[int]` hints load on 3.8."""
+    """Real import statements (and dynamic `__import__`) — strings and
+    comments do not count, nor does `from __future__ import ...`: a compiler
+    directive, not an import, and what makes the stub's `list[int]` hints
+    load on 3.8."""
     import ast
 
     try:
-        with open(path, encoding="utf-8") as fh:
-            tree = ast.parse(fh.read(), filename=path)
+        tree = ast.parse(_read_python_source(path), filename=path)
     except (OSError, SyntaxError, ValueError):
         return []  # the sandbox reports this properly
     found: List[Tuple[int, str]] = []
@@ -394,6 +465,12 @@ def find_imports(path: str) -> List[Tuple[int, str]]:
             found.append(
                 (node.lineno, "from %s import …" % (node.module or "."))
             )
+        elif (
+            isinstance(node, ast.Name)
+            and isinstance(node.ctx, ast.Load)
+            and node.id == "__import__"
+        ):
+            found.append((node.lineno, "__import__(…)"))
     return sorted(found)
 
 
@@ -403,29 +480,48 @@ def find_imports(path: str) -> List[Tuple[int, str]]:
 def find_forbidden_calls(
     path: str, forbidden_names: Iterable[str]
 ) -> List[str]:
-    """Calls to a banned name, as either a bare identifier (`sorted(x)`) or
-    an attribute (`x.sort()`) — same spirit as c_exam's find_forbidden(),
-    ast-based since Python has a real parser for it. A syntax error yields
-    no findings; the sandbox reports that properly."""
+    """Calls or references to a banned name — direct (`sorted(x)`,
+    `x.sort()`), aliased (`s = sorted`, `f = x.sort`), or via `getattr(x,
+    "sort")`. Plain assignment targets (`sorted = None`) are ignored. A
+    syntax error yields no findings; the sandbox reports that properly."""
     if not forbidden_names:
         return []
     import ast
 
     try:
-        with open(path, encoding="utf-8") as fh:
-            tree = ast.parse(fh.read(), filename=path)
+        tree = ast.parse(_read_python_source(path), filename=path)
     except (OSError, SyntaxError, ValueError):
         return []
     names = set(forbidden_names)
     found: Set[str] = set()
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        func = node.func
-        if isinstance(func, ast.Name) and func.id in names:
-            found.add(func.id)
-        elif isinstance(func, ast.Attribute) and func.attr in names:
-            found.add(func.attr)
+        if isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name) and func.id in names:
+                found.add(func.id)
+            elif isinstance(func, ast.Attribute) and func.attr in names:
+                found.add(func.attr)
+            elif (
+                isinstance(func, ast.Name)
+                and func.id == "getattr"
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and isinstance(node.args[1].value, str)
+                and node.args[1].value in names
+            ):
+                found.add(node.args[1].value)
+        elif (
+            isinstance(node, ast.Name)
+            and isinstance(node.ctx, ast.Load)
+            and node.id in names
+        ):
+            found.add(node.id)
+        elif (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.ctx, ast.Load)
+            and node.attr in names
+        ):
+            found.add(node.attr)
     return sorted(found)
 
 
@@ -439,8 +535,8 @@ def extract_function_source(
     through its full body), for --diff's inline code panel — read via
     `ast`, the same way find_imports()/find_forbidden_calls() above
     already parse the submission. When `function_name` is defined more
-    than once, the LAST definition wins (matching Python's own redefinition
-    semantics — that's the one that actually runs).
+    than once, the LAST top-level definition wins (matching Python's own
+    redefinition semantics — that's the one that actually runs).
 
     Returns None on ANY failure (unreadable file, syntax error, function
     not found) rather than raising — this is a nice-to-have display, never
@@ -449,13 +545,12 @@ def extract_function_source(
     import ast
 
     try:
-        with open(filepath, encoding="utf-8") as fh:
-            source = fh.read()
+        source = _read_python_source(filepath)
         tree = ast.parse(source, filename=filepath)
     except (OSError, SyntaxError, ValueError, UnicodeDecodeError):
         return None
     match: Optional[ast.AST] = None
-    for node in ast.walk(tree):
+    for node in tree.body:
         if (
             isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
             and node.name == function_name
@@ -474,11 +569,42 @@ def extract_function_source(
 # ══════════════════════════════════════════════════════════════
 RUNNER_TEMPLATE = r"""from __future__ import annotations
 
-import contextlib, copy, importlib.util, inspect, io, json, signal, sys, time
+import builtins, contextlib, copy, importlib.util, inspect, io, json, os
+import signal, sys, time
 
-sub_path, func_name, cases_path, out_path = sys.argv[1:5]
-timeout, max_timeouts, deadline = (int(a) for a in sys.argv[5:8])
+sub_path, func_name = sys.argv[1:3]
+timeout, max_timeouts, deadline = (int(a) for a in sys.argv[3:6])
+strict_imports = sys.argv[6] == "1"
 started = time.monotonic()
+
+# Read input cases from stdin, then detach stdin & stdout FDs so student code
+# gets EOF on input() and cannot corrupt our protocol channel with os.write(1).
+_raw_inputs = sys.stdin.read()
+_out_fd = os.dup(1)
+_devnull_r = os.open(os.devnull, os.O_RDONLY)
+_devnull_w = os.open(os.devnull, os.O_WRONLY)
+os.dup2(_devnull_r, 0)
+os.dup2(_devnull_w, 1)
+os.close(_devnull_r)
+os.close(_devnull_w)
+sys.stdin = open(os.devnull, "r")
+
+
+class _BoundedStringIO(io.StringIO):
+    def __init__(self, limit=65536):
+        super().__init__()
+        self._limit = limit
+        self.total_chars = 0
+
+    def write(self, s):
+        if not isinstance(s, str):
+            s = str(s)
+        n = len(s)
+        self.total_chars += n
+        rem = self._limit - self.tell()
+        if rem > 0:
+            super().write(s[:rem])
+        return n
 
 
 # BaseException, like KeyboardInterrupt: a student's `except Exception:`
@@ -504,20 +630,36 @@ def alarm(seconds):
 
 
 def finish(payload):
-    with open(out_path, "w") as fh:
-        json.dump(payload, fh)
-    sys.exit(0)
+    data = json.dumps(payload).encode("utf-8")
+    view = memoryview(data)
+    written = 0
+    while written < len(view):
+        written += os.write(_out_fd, view[written:])
+    os.close(_out_fd)
+    os._exit(0)
 
 
 {{HELPERS}}
 
+cases = [decode_value(args) for args in json.loads(_raw_inputs)]
+del _raw_inputs
+
+if strict_imports:
+    _real_import = builtins.__import__
+
+    def _blocked_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "__future__" and level == 0:
+            return _real_import(name, globals, locals, fromlist, level)
+        raise ImportError("forbidden import: " + str(name))
+
+    builtins.__import__ = _blocked_import
 
 # ── import the submission (the import itself is timed too) ────────────
 spec = importlib.util.spec_from_file_location("submission", sub_path)
 if spec is None or spec.loader is None:
     finish({"fatal": "IMPORT_ERROR", "detail": "cannot load " + sub_path})
 module = importlib.util.module_from_spec(spec)
-noise = io.StringIO()
+noise = _BoundedStringIO()
 try:
     alarm(timeout)
     with contextlib.redirect_stdout(noise), contextlib.redirect_stderr(noise):
@@ -541,66 +683,124 @@ if func is None:
 if not callable(func):
     finish({"fatal": "NOT_CALLABLE", "detail": func_name})
 
-with open(cases_path) as fh:
-    cases = [[decode_value(args), decode_value(expected)]
-             for args, expected in json.load(fh)]
-
+signature = None
 try:
+    alarm(timeout)
     signature = inspect.signature(func)
-except (TypeError, ValueError):
+    alarm(0)
+except BaseException:
+    alarm(0)
     signature = None
 if signature is not None and cases:
     try:
-        signature.bind(*cases[0][0])
+        signature.bind(*cases[0])
     except TypeError:
         finish({"fatal": "BAD_SIGNATURE",
                 "detail": "%s%s cannot be called with %d argument(s)"
-                          % (func_name, signature, len(cases[0][0]))})
+                          % (func_name, signature, len(cases[0]))})
 
-# ── run every case ───────────────────────────────────────────────────
-results, printed, mutated, streak = [], 0, False, 0
-for args, expected in cases:
+# ── run every case (expected values stay in the parent process) ───────
+outcomes, printed, mutated, streak = [], 0, False, 0
+for args in cases:
     if streak >= max_timeouts:
-        results.append({"ok": False,
-                        "got": "[skipped after %d timeouts]" % streak})
+        outcomes.append({"err": "[skipped after %d timeouts]" % streak})
         continue
     if time.monotonic() - started > deadline:
-        results.append({"ok": False, "got": "[skipped: time budget exceeded]"})
+        outcomes.append({"err": "[skipped: time budget exceeded]"})
         continue
     sent = copy.deepcopy(args)
-    noise = io.StringIO()
+    noise = _BoundedStringIO()
     try:
         alarm(timeout)
-        with contextlib.redirect_stdout(noise):
+        with contextlib.redirect_stdout(noise), contextlib.redirect_stderr(
+            noise
+        ):
             got = func(*sent)
+        if not deep_eq(sent, args):
+            mutated = True
+        encoded = encode_got(got)
+        shown = short_repr(got)
         alarm(0)
         streak = 0
     except Timeout:
         streak += 1
-        results.append({"ok": False, "got": "[TIMEOUT > %ds]" % timeout})
+        outcomes.append({"err": "[TIMEOUT > %ds]" % timeout})
         continue
     except BaseException as exc:
         alarm(0)
         streak = 0
-        results.append({"ok": False,
-                        "got": "[%s] %s" % (type(exc).__name__,
-                                            str(exc)[:100])})
+        outcomes.append({"err": "[%s] %s" % (type(exc).__name__,
+                                             str(exc)[:100])})
         continue
-    printed += len(noise.getvalue())
-    if sent != args:
-        mutated = True
-    ok = deep_eq(got, expected)
-    if not ok and got is None and noise.getvalue().strip():
-        shown = short_repr(noise.getvalue().strip(), 40)
-        results.append({"ok": False,
-                        "got": "None  (printed %s instead)" % shown})
-        continue
-    results.append({"ok": ok, "got": short_repr(got)})
+    printed += noise.total_chars
+    snippet = noise.getvalue().strip()
+    entry = {"val": encoded, "repr": shown}
+    if got is None and snippet:
+        entry["printed"] = short_repr(snippet, 40)
+    outcomes.append(entry)
 
-finish({"results": results, "printed": printed, "mutated": mutated})
+finish({"outcomes": outcomes, "printed": printed, "mutated": mutated})
 """
 
 RUNNER_SRC = RUNNER_TEMPLATE.replace("{{HELPERS}}", _RUNNER_HELPERS_SRC)
+
+
+def _sandbox_preexec(cpu_limit: int) -> Optional[Callable[[], None]]:
+    """POSIX resource limits applied inside the sandbox child before exec."""
+    if os.name != "posix":
+        return None
+    try:
+        import resource
+    except ImportError:  # pragma: no cover
+        return None
+
+    def _apply() -> None:
+        for res, cap in (
+            (resource.RLIMIT_CPU, cpu_limit),
+            (resource.RLIMIT_FSIZE, 16 * 1024 * 1024),
+            (resource.RLIMIT_NOFILE, 256),
+        ):
+            try:
+                soft, hard = resource.getrlimit(res)
+                if hard == resource.RLIM_INFINITY or cap < hard:
+                    new_hard = hard if hard != resource.RLIM_INFINITY else cap
+                    new_soft = (
+                        cap
+                        if soft == resource.RLIM_INFINITY
+                        else min(soft, cap)
+                    )
+                    resource.setrlimit(res, (new_soft, min(new_hard, cap)))
+                elif soft == resource.RLIM_INFINITY or cap < soft:
+                    resource.setrlimit(res, (min(cap, hard), hard))
+            except (OSError, ValueError):
+                pass
+
+    return _apply
+
+
+def _minimal_env() -> Dict[str, str]:
+    env: Dict[str, str] = {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONIOENCODING": "utf-8",
+    }
+    for key in ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "SYSTEMROOT"):
+        val = os.environ.get(key)
+        if val:
+            env[key] = val
+    return env
+
+
+def _kill_process_group(proc: subprocess.Popen[bytes]) -> None:
+    if os.name == "posix":
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+            return
+        except OSError:
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
 
 
 # ══════════════════════════════════════════════════════════════
@@ -611,70 +811,141 @@ def run_sandbox(
     function: str,
     tests: Sequence[Test],
     timeout: int = DEFAULT_TIMEOUT,
+    strict_imports: bool = False,
 ) -> Dict[str, Any]:
-    """Run `tests` against `filepath` in a subprocess; return the raw
-    payload."""
+    """Run `tests` against `filepath` in an isolated subprocess; return the
+    graded payload (expected values never enter the subprocess)."""
     workdir = tempfile.mkdtemp(prefix="examshell-")
     runner = os.path.join(workdir, "runner.py")
-    cases = os.path.join(workdir, "cases.json")
-    result = os.path.join(workdir, "result.json")
     try:
         with open(runner, "w", encoding="utf-8") as fh:
             fh.write(RUNNER_SRC)
-        with open(cases, "w", encoding="utf-8") as fh:
-            json.dump(
-                [
-                    [encode_value(list(args)), encode_value(expected)]
-                    for args, expected in tests
-                ],
-                fh,
-            )
+        inputs_bytes = json.dumps(
+            [encode_value(list(args)) for args, _ in tests]
+        ).encode("utf-8")
 
         # the runner stops grading after `deadline`; the subprocess timeout is
         # only the backstop for a runner that cannot be interrupted at all.
         deadline = timeout * (MAX_TIMEOUTS + 2) + 10
-        env = dict(os.environ)
-        env["PYTHONDONTWRITEBYTECODE"] = "1"  # no __pycache__ in rendu/
-        env["PYTHONIOENCODING"] = "utf-8"
+        cmd = [
+            sys.executable,
+            "-I",
+            "-S",
+            runner,
+            os.path.abspath(filepath),
+            function,
+            str(timeout),
+            str(MAX_TIMEOUTS),
+            str(deadline),
+            "1" if strict_imports else "0",
+        ]
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            cwd=workdir,
+            env=_minimal_env(),
+            start_new_session=(os.name == "posix"),
+            preexec_fn=_sandbox_preexec(deadline + 10),
+        )
         try:
-            subprocess.run(
-                [
-                    sys.executable,
-                    runner,
-                    os.path.abspath(filepath),
-                    function,
-                    cases,
-                    result,
-                    str(timeout),
-                    str(MAX_TIMEOUTS),
-                    str(deadline),
-                ],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                cwd=workdir,
-                env=env,
-                timeout=deadline + 10,
+            stdout_bytes, _stderr_bytes = proc.communicate(
+                input=inputs_bytes, timeout=deadline + 10
             )
         except subprocess.TimeoutExpired:
+            _kill_process_group(proc)
+            try:
+                proc.communicate(timeout=2)
+            except (subprocess.TimeoutExpired, OSError):
+                pass
             return {
                 "fatal": "GLOBAL_TIMEOUT",
                 "detail": "no result after %ds" % (deadline + 10),
             }
 
-        if not os.path.exists(result):
+        if proc.returncode != 0 or not stdout_bytes:
             return {
                 "fatal": "NO_RESULT",
                 "detail": "the sandbox died unexpectedly",
             }
         try:
-            with open(result, encoding="utf-8") as fh:
-                payload = json.load(fh)
-        except (ValueError, OSError) as exc:
+            raw = json.loads(stdout_bytes.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError) as exc:
             return {"fatal": "BAD_RESULT", "detail": str(exc)[:200]}
-        if not isinstance(payload, dict):
+        if not isinstance(raw, dict):
             return {"fatal": "BAD_RESULT", "detail": "not a JSON object"}
-        return payload
+        if "fatal" in raw:
+            fatal = raw.get("fatal")
+            detail = raw.get("detail", "")
+            if not isinstance(fatal, str) or not isinstance(detail, str):
+                return {"fatal": "BAD_RESULT", "detail": "invalid fatal shape"}
+            return {"fatal": fatal, "detail": detail}
+
+        outcomes = raw.get("outcomes")
+        printed = raw.get("printed", 0)
+        mutated = raw.get("mutated", False)
+        if (
+            not isinstance(outcomes, list)
+            or type(printed) is not int
+            or type(mutated) is not bool
+        ):
+            return {"fatal": "BAD_RESULT", "detail": "invalid payload fields"}
+        if len(outcomes) != len(tests):
+            return {
+                "fatal": "BAD_RESULT",
+                "detail": "expected %d results, got %d"
+                % (len(tests), len(outcomes)),
+            }
+
+        results: List[Dict[str, Any]] = []
+        for (_args, expected), entry in zip(tests, outcomes):
+            if not isinstance(entry, dict):
+                return {"fatal": "BAD_RESULT", "detail": "bad outcome entry"}
+            if "err" in entry:
+                err = entry["err"]
+                if not isinstance(err, str):
+                    return {"fatal": "BAD_RESULT", "detail": "bad error entry"}
+                results.append({"ok": False, "got": err})
+                continue
+            val = entry.get("val")
+            shown = entry.get("repr")
+            if not isinstance(shown, str):
+                return {"fatal": "BAD_RESULT", "detail": "missing repr"}
+            if isinstance(val, dict) and val.get("__examshell__") == "raw":
+                raw_repr = val.get("repr")
+                results.append(
+                    {
+                        "ok": False,
+                        "got": raw_repr
+                        if isinstance(raw_repr, str)
+                        else shown,
+                    }
+                )
+                continue
+            try:
+                got = decode_value(val)
+            except (KeyError, TypeError, ValueError):
+                return {
+                    "fatal": "BAD_RESULT",
+                    "detail": "corrupt return value",
+                }
+            ok = deep_eq(got, expected)
+            if (
+                not ok
+                and got is None
+                and isinstance(entry.get("printed"), str)
+            ):
+                results.append(
+                    {
+                        "ok": False,
+                        "got": "None  (printed %s instead)" % entry["printed"],
+                    }
+                )
+                continue
+            results.append({"ok": ok, "got": shown})
+
+        return {"results": results, "printed": printed, "mutated": mutated}
     finally:
         _rmtree(workdir)
 
@@ -742,28 +1013,33 @@ def grade(
     multi = len(plan) > 1
     mutated, printed = False, 0
     for function, part_tests in plan:
-        payload = run_sandbox(path, function, part_tests, timeout)
+        payload = run_sandbox(
+            path, function, part_tests, timeout, strict_imports=strict_imports
+        )
         if "fatal" in payload:
             report.duration = time.time() - started
-            detail = payload.get("detail", "")
+            detail = str(payload.get("detail", ""))
             # With two functions to find, "Required function not found"
             # alone doesn't say which one is missing.
             if multi and detail:
                 detail = "%s  (while grading %s)" % (detail, function)
-            return report.fail(payload["fatal"], detail)
+            return report.fail(str(payload["fatal"]), detail)
 
-        results = payload.get("results", [])
-        if len(results) != len(part_tests):
+        results = payload.get("results")
+        if not isinstance(results, list) or len(results) != len(part_tests):
             report.duration = time.time() - started
+            got_len = len(results) if isinstance(results, list) else -1
             return report.fail(
                 "BAD_RESULT",
-                "expected %d results, got %d"
-                % (len(part_tests), len(results)),
+                "expected %d results, got %d" % (len(part_tests), got_len),
             )
 
         report.total += len(part_tests)
         for (args, expected), outcome in zip(part_tests, results):
-            if outcome.get("ok"):
+            if not isinstance(outcome, dict):
+                report.duration = time.time() - started
+                return report.fail("BAD_RESULT", "malformed result entry")
+            if outcome.get("ok") is True:
                 report.passed += 1
             else:
                 report.failures.append(
@@ -775,7 +1051,9 @@ def grade(
                     )
                 )
         mutated = mutated or bool(payload.get("mutated"))
-        printed += payload.get("printed", 0)
+        part_printed = payload.get("printed", 0)
+        if type(part_printed) is int:
+            printed += part_printed
 
     report.duration = time.time() - started
     if mutated:
