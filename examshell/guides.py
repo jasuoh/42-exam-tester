@@ -254,14 +254,29 @@ def _read(path: str) -> Optional[str]:
                          % (os.path.basename(path), exc)) from exc
 
 
+def _safe_slug(name: str) -> bool:
+    return (
+        bool(name)
+        and not name.startswith(".")
+        and "/" not in name
+        and "\\" not in name
+        and ".." not in name
+        and "\x00" not in name
+    )
+
+
 def load_guide(exercise: str) -> Optional[Guide]:
     """The exercise's guide, or None when it has no file."""
+    if not _safe_slug(exercise):
+        return None
     text = _read(os.path.join(GUIDES_DIR, exercise + ".md"))
     return None if text is None else parse_guide(exercise, text)
 
 
 def load_concept(name: str) -> Optional[Concept]:
     """A concept page, or None when it has no file."""
+    if not _safe_slug(name):
+        return None
     text = _read(os.path.join(CONCEPTS_DIR, name + ".md"))
     return None if text is None else parse_concept(name, text)
 
@@ -269,8 +284,10 @@ def load_concept(name: str) -> Optional[Concept]:
 def has_guide(exercise: str) -> bool:
     """An in-scope exercise with a guide file.  Only checks the file is
     there: a broken one is caught where it is opened (open_guide())."""
-    return exercise in IN_SCOPE and os.path.isfile(
-        os.path.join(GUIDES_DIR, exercise + ".md")
+    return (
+        _safe_slug(exercise)
+        and exercise in IN_SCOPE
+        and os.path.isfile(os.path.join(GUIDES_DIR, exercise + ".md"))
     )
 
 

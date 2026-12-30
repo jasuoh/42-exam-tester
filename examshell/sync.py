@@ -38,6 +38,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -147,6 +148,60 @@ def is_configured(data_dir: str) -> bool:
     return os.path.isdir(os.path.join(repo_dir(data_dir), ".git"))
 
 
+_URL_CREDS_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)([^/@\s]+)@")
+_UNSAFE_GIT_TRANSPORT_RE = re.compile(r"^(?:ext|fd)::", re.IGNORECASE)
+
+
+def _redact_url(text: str) -> str:
+    """Strip embedded `user:token@` credentials before showing a git URL."""
+    return _URL_CREDS_RE.sub(r"\1***@", text)
+
+
+def _validate_remote_url(url: str) -> str:
+    """Reject empty strings, git option flags (`-…`), and unsafe git
+    transports (`ext::`, `fd::`) before passing `url` to git."""
+    cleaned = url.strip()
+    if (
+        not cleaned
+        or cleaned.startswith("-")
+        or "\x00" in cleaned
+        or "\n" in cleaned
+        or "\r" in cleaned
+    ):
+        raise SyncError("invalid sync repository URL")
+    if _UNSAFE_GIT_TRANSPORT_RE.match(cleaned):
+        raise SyncError("unsupported git transport in sync URL")
+    return cleaned
+
+
+def _is_safe_regular(root: str, path: str) -> bool:
+    """True when `path` is a non-symlink regular file (or doesn't exist yet)
+    whose parent directories up to `root` are not symlinks and stay inside
+    `root`."""
+    try:
+        real_root = os.path.realpath(root)
+    except OSError:
+        return False
+    if os.path.islink(path):
+        return False
+    if os.path.exists(path) and not os.path.isfile(path):
+        return False
+    cur = os.path.abspath(path)
+    abs_root = os.path.abspath(root)
+    while True:
+        parent = os.path.dirname(cur)
+        if parent == cur or parent == abs_root:
+            break
+        if os.path.islink(parent):
+            return False
+        cur = parent
+    real_parent = os.path.realpath(os.path.dirname(path))
+    return (
+        real_parent == real_root
+        or real_parent.startswith(real_root + os.sep)
+    )
+
+
 def _git(
     repo: str, *args: str, check: bool = True
 ) -> subprocess.CompletedProcess[str]:
@@ -163,10 +218,8 @@ def _git(
     except subprocess.TimeoutExpired:
         raise SyncError("git %s timed out after %ds" % (args[0], GIT_TIMEOUT))
     if check and proc.returncode != 0:
-        raise SyncError(
-            "git %s failed: %s"
-            % (args[0], (proc.stderr or proc.stdout).strip()[-600:])
-        )
+        msg = _redact_url((proc.stderr or proc.stdout).strip()[-600:])
+        raise SyncError("git %s failed: %s" % (args[0], msg))
     return proc
 
 
@@ -174,7 +227,8 @@ def remote_url(data_dir: str) -> Optional[str]:
     if not is_configured(data_dir):
         return None
     proc = _git(repo_dir(data_dir), "remote", "get-url", "origin", check=False)
-    return proc.stdout.strip() or None
+    raw = proc.stdout.strip()
+    return _redact_url(raw) if raw else None
 
 
 def setup(
@@ -186,17 +240,18 @@ def setup(
 ) -> SyncResult:
     """Connect this device to `url` (clone it, or re-point an existing
     setup), then run a first sync. Returns that sync's SyncResult."""
+    safe_url = _validate_remote_url(url)
     repo = repo_dir(data_dir)
     if is_configured(data_dir):
-        _git(repo, "remote", "set-url", "origin", url)
+        _git(repo, "remote", "set-url", "origin", "--", safe_url)
     else:
-        if os.path.exists(repo):
+        if os.path.exists(repo) or os.path.islink(repo):
             raise SyncError(
                 "%s exists but isn't a git repository — move it away first"
                 % repo
             )
-        os.makedirs(data_dir, exist_ok=True)
-        _git(data_dir, "clone", "-q", url, REPO_DIRNAME)
+        os.makedirs(data_dir, mode=0o700, exist_ok=True)
+        _git(data_dir, "clone", "-q", "--", safe_url, REPO_DIRNAME)
     return sync(data_dir, solution_dirs, device, exercise_files)
 
 
@@ -241,17 +296,23 @@ def sync(
 
     result = SyncResult()
     data = os.path.join(repo, "data")
+    if os.path.islink(data):
+        raise SyncError("refusing to follow symlink at %s" % data)
     os.makedirs(data, exist_ok=True)
     _merge_stats(
         os.path.join(data_dir, "stats.jsonl"),
         os.path.join(data, "stats.jsonl"),
         result,
+        local_root=data_dir,
+        remote_root=repo,
     )
-    _merge_saved_exams(data_dir, data, result)
+    _merge_saved_exams(data_dir, data, result, remote_root=repo)
     _merge_reports(
         os.path.join(data_dir, "reports"),
         os.path.join(data, "reports"),
         result,
+        local_root=data_dir,
+        remote_root=repo,
     )
     _merge_solutions(
         repo,
@@ -260,8 +321,10 @@ def sync(
         result,
         exercise_files or {},
     )
-    with open(os.path.join(repo, "README.md"), "w", encoding="utf-8") as fh:
-        fh.write(REPO_README)
+    readme = os.path.join(repo, "README.md")
+    if os.path.islink(readme):
+        os.unlink(readme)
+    write_atomic(readme, REPO_README)
 
     _git(repo, "add", "-A")
     if _git(repo, "diff", "--cached", "--quiet", check=False).returncode != 0:
@@ -315,6 +378,8 @@ def sync(
 #  MERGE RULES
 # ══════════════════════════════════════════════════════════════
 def _read_lines(path: str) -> List[str]:
+    if os.path.islink(path):
+        return []
     try:
         with open(path, encoding="utf-8") as fh:
             return [line.strip() for line in fh if line.strip()]
@@ -334,8 +399,18 @@ def _canonical(line: str) -> Optional[Tuple[Any, str]]:
 
 
 def _merge_stats(
-    local_path: str, remote_path: str, result: SyncResult
+    local_path: str,
+    remote_path: str,
+    result: SyncResult,
+    local_root: Optional[str] = None,
+    remote_root: Optional[str] = None,
 ) -> None:
+    l_root = local_root or os.path.dirname(local_path)
+    r_root = remote_root or os.path.dirname(remote_path)
+    if not _is_safe_regular(l_root, local_path) or not _is_safe_regular(
+        r_root, remote_path
+    ):
+        return
     local = {c for c in map(_canonical, _read_lines(local_path)) if c}
     remote = {c for c in map(_canonical, _read_lines(remote_path)) if c}
     merged = sorted(local | remote)
@@ -347,14 +422,14 @@ def _merge_stats(
             os.makedirs(os.path.dirname(path), exist_ok=True)
             # temp file + replace: an interrupted sync must not leave a
             # cut-off stats file — it holds the whole attempt history
-            with open(path + ".tmp", "w", encoding="utf-8") as fh:
-                fh.write(text)
-            os.replace(path + ".tmp", path)
+            write_atomic(path, text)
 
 
 def _exam_stamp(path: str) -> float:
     """When a saved-exam file was last written: its saved_at / cleared_at,
     or (a save from before sync existed) the file's own mtime."""
+    if os.path.islink(path):
+        return -1
     try:
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
@@ -368,11 +443,17 @@ def _exam_stamp(path: str) -> float:
 
 
 def _merge_saved_exams(
-    local_dir: str, remote_dir: str, result: SyncResult
+    local_dir: str,
+    remote_dir: str,
+    result: SyncResult,
+    remote_root: Optional[str] = None,
 ) -> None:
+    if os.path.islink(local_dir) or os.path.islink(remote_dir):
+        return
+    r_root = remote_root or remote_dir
     names: Set[str] = set()
     for folder in (local_dir, remote_dir):
-        if os.path.isdir(folder):
+        if os.path.isdir(folder) and not os.path.islink(folder):
             names.update(
                 n
                 for n in os.listdir(folder)
@@ -383,6 +464,10 @@ def _merge_saved_exams(
             os.path.join(local_dir, name),
             os.path.join(remote_dir, name),
         )
+        if not _is_safe_regular(local_dir, local) or not _is_safe_regular(
+            r_root, remote
+        ):
+            continue
         l_stamp = _exam_stamp(local) if os.path.exists(local) else -1
         r_stamp = _exam_stamp(remote) if os.path.exists(remote) else -1
         if r_stamp > l_stamp:
@@ -395,23 +480,46 @@ def _merge_saved_exams(
 
 
 def _merge_reports(
-    local_dir: str, remote_dir: str, result: SyncResult
+    local_dir: str,
+    remote_dir: str,
+    result: SyncResult,
+    local_root: Optional[str] = None,
+    remote_root: Optional[str] = None,
 ) -> None:
-    def listing(folder: str) -> Set[str]:
-        return set(os.listdir(folder)) if os.path.isdir(folder) else set()
+    if os.path.islink(local_dir) or os.path.islink(remote_dir):
+        return
+    l_root = local_root or local_dir
+    r_root = remote_root or remote_dir
 
-    local, remote = listing(local_dir), listing(remote_dir)
+    def listing(folder: str, root: str) -> Set[str]:
+        if not os.path.isdir(folder) or os.path.islink(folder):
+            return set()
+        out: Set[str] = set()
+        for name in os.listdir(folder):
+            if name.startswith(".") or not name.endswith(".md"):
+                continue
+            full = os.path.join(folder, name)
+            if os.path.isfile(full) and _is_safe_regular(root, full):
+                out.add(name)
+        return out
+
+    local = listing(local_dir, l_root)
+    remote = listing(remote_dir, r_root)
     for name in sorted(remote - local):
+        src = os.path.join(remote_dir, name)
+        dst = os.path.join(local_dir, name)
+        if not _is_safe_regular(r_root, src) or os.path.islink(dst):
+            continue
         os.makedirs(local_dir, exist_ok=True)
-        shutil.copyfile(
-            os.path.join(remote_dir, name), os.path.join(local_dir, name)
-        )
+        shutil.copyfile(src, dst)
         result.pulled["reports"] += 1
     for name in sorted(local - remote):
+        src = os.path.join(local_dir, name)
+        dst = os.path.join(remote_dir, name)
+        if not _is_safe_regular(l_root, src) or os.path.islink(dst):
+            continue
         os.makedirs(remote_dir, exist_ok=True)
-        shutil.copyfile(
-            os.path.join(local_dir, name), os.path.join(remote_dir, name)
-        )
+        shutil.copyfile(src, dst)
         result.pushed["reports"] += 1
 
 
@@ -659,6 +767,8 @@ def _merge_solutions(
     exercise_files: Mapping[str, Collection[str]],
 ) -> None:
     manifest_path = os.path.join(repo, MANIFEST)
+    if os.path.islink(manifest_path):
+        os.unlink(manifest_path)
     try:
         with open(manifest_path, encoding="utf-8") as fh:
             manifest = json.load(fh)
@@ -704,8 +814,11 @@ def _merge_solutions(
                 _key_path(local_dir, name),
                 _key_path(remote_dir, name),
             )
-            if os.path.islink(os.path.dirname(remote)) or os.path.islink(
-                remote
+            if (
+                os.path.islink(os.path.dirname(remote))
+                or os.path.islink(remote)
+                or os.path.islink(os.path.dirname(local))
+                or os.path.islink(local)
             ):
                 continue
             has_local, has_remote = (

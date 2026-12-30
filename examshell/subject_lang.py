@@ -38,6 +38,17 @@ def is_language(code: object) -> bool:
     return any(code == lang for lang, _ in LANGUAGES)
 
 
+def _safe_name(name: str) -> bool:
+    return (
+        bool(name)
+        and not name.startswith(".")
+        and "/" not in name
+        and "\\" not in name
+        and ".." not in name
+        and "\x00" not in name
+    )
+
+
 def path(lang: str, ex_name: str) -> str:
     return os.path.join(SUBJECTS_DIR, lang, ex_name + ".txt")
 
@@ -57,7 +68,7 @@ def translated(ex_name: str, ex: Exercise, lang: str) -> Exercise:
     """`ex` with its subject in `lang`, or `ex` itself for English and
     wherever there's no translation. Only the subject changes; grading
     and stubs keep using the bank's own entry."""
-    if lang == DEFAULT or not is_language(lang):
+    if lang == DEFAULT or not is_language(lang) or not _safe_name(ex_name):
         return ex
     try:
         with open(path(lang, ex_name), encoding="utf-8") as fh:

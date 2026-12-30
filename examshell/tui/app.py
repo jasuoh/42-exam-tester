@@ -92,7 +92,12 @@ def editor_command(path: str) -> Optional[List[str]]:
         return ["code", path]
     editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
     if editor:
-        return shlex.split(editor) + [path]
+        try:
+            parts = shlex.split(editor)
+        except ValueError:
+            return None
+        if parts:
+            return parts + [path]
     return None
 
 

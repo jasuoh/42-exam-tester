@@ -56,9 +56,12 @@ def _load_cache() -> Dict[str, Any]:
 
 def _save_cache(latest: Optional[str]) -> None:
     try:
-        os.makedirs(DATA_DIR, exist_ok=True)
-        with open(CACHE_PATH, "w", encoding="utf-8") as fh:
-            json.dump({"checked": time.time(), "latest": latest}, fh)
+        os.makedirs(DATA_DIR, mode=0o700, exist_ok=True)
+        from .settings import write_atomic
+
+        write_atomic(
+            CACHE_PATH, json.dumps({"checked": time.time(), "latest": latest})
+        )
     except OSError:
         pass
 
@@ -76,7 +79,8 @@ def _fetch_latest() -> Optional[str]:
     )
     try:
         with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT) as resp:
-            tag = json.loads(resp.read().decode("utf-8")).get("tag_name")
+            raw = resp.read(65536)
+            tag = json.loads(raw.decode("utf-8")).get("tag_name")
         return tag if isinstance(tag, str) else None
     except Exception:
         return None

@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import tempfile
 from typing import Any, Dict, Mapping
 
 # EXAMSHELL_HOME moves everything (stats, saved exams, reports, config) —
@@ -29,15 +31,50 @@ DATA_DIR = os.environ.get("EXAMSHELL_HOME") or os.path.join(
 )
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
 
+_SAFE_CC_RE = re.compile(
+    r"^(?:[A-Za-z0-9_.-]+-)?(?:cc|gcc|clang|tcc|c89|c99|c11)"
+    r"(?:-[0-9]+(?:\.[0-9]+)*)?(?:\.exe)?$"
+)
+
+
+def is_safe_cc(value: object) -> bool:
+    """True when `value` looks like a C compiler name or path rather than
+    an arbitrary command/script."""
+    if not isinstance(value, str):
+        return False
+    text = value.strip()
+    if not text or text != value or text.startswith("-") or "\x00" in text:
+        return False
+    if any(ch.isspace() for ch in text):
+        return False
+    return _SAFE_CC_RE.match(os.path.basename(text)) is not None
+
 
 def write_atomic(path: str, text: str) -> None:
-    """Write `text` to `path` via a temp file and os.replace: a run killed
-    mid-write (ctrl+c, a closed laptop) leaves the old file, never a cut-off
-    one that the next start reads as empty. Raises OSError like open()."""
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write(text)
-    os.replace(tmp, path)
+    """Write `text` to `path` via a unique temp file and os.replace: a run
+    killed mid-write (ctrl+c, a closed laptop) leaves the old file, never a
+    cut-off one that the next start reads as empty. Raises OSError like
+    open()."""
+    parent = os.path.dirname(os.path.abspath(path)) or "."
+    tmp_path = ""
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=parent,
+            prefix=".tmp-",
+            delete=False,
+        ) as fh:
+            tmp_path = fh.name
+            fh.write(text)
+        os.replace(tmp_path, path)
+    except BaseException:
+        if tmp_path:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
 
 
 # Keys this module will persist. Kept deliberately small: boolean flags
@@ -80,10 +117,12 @@ def save_config(values: Mapping[str, Any]) -> bool:
     data = {
         k: v
         for k, v in values.items()
-        if k in PERSISTABLE_KEYS and v is not None
+        if k in PERSISTABLE_KEYS
+        and v is not None
+        and (k != "cc" or is_safe_cc(v))
     }
     try:
-        os.makedirs(DATA_DIR, exist_ok=True)
+        os.makedirs(DATA_DIR, mode=0o700, exist_ok=True)
         write_atomic(
             CONFIG_PATH, json.dumps(data, indent=2, sort_keys=True) + "\n"
         )
@@ -113,6 +152,28 @@ def remember_exam(choice: str) -> bool:
     return save_config(data)
 
 
+def _valid_saved(key: str, value: Any, default: Any) -> bool:
+    if key == "cc":
+        return is_safe_cc(value)
+    if key == "time_limit":
+        return type(value) is int and value >= 1
+    if key in ("timeout",):
+        return type(value) is int and value >= 1
+    if key in ("fuzz", "show_fails"):
+        return type(value) is int and value >= 0
+    if key == "auto_sync":
+        return type(value) is bool
+    if default is None:
+        return True
+    if type(default) is bool:
+        return type(value) is bool
+    if type(default) is int:
+        return type(value) is int
+    if isinstance(default, str):
+        return isinstance(value, str)
+    return True
+
+
 def merged(
     args: object, config: Mapping[str, Any], key: str, default: Any
 ) -> Any:
@@ -120,4 +181,7 @@ def merged(
     value = getattr(args, key, None)
     if value is not None:
         return value
-    return config.get(key, default)
+    if key not in config:
+        return default
+    saved = config[key]
+    return saved if _valid_saved(key, saved, default) else default
