@@ -1021,13 +1021,19 @@ def report(
     _verdict(rep)
 
 
-def exam_trace(rep: Report, blind: bool = False) -> None:
+def exam_trace(
+    rep: Report, blind: bool = False, show_warnings: bool = False
+) -> None:
     """The exam's grademe, like the real one: SUCCESS, or FAILURE and a
     trace of the first failing test (only FAILURE with --blind) — the
     line-based twin of the app's render.exam_trace_view(). No other
-    failures, labels or score."""
+    failures, labels or score. Warnings are shown only when `show_warnings`
+    is set (i.e. `--relaxed` mode)."""
     if rep.ok:
         _line("SUCCESS", "bold green", "GREEN", "BOLD")
+        if show_warnings and not blind:
+            for w in rep.warnings:
+                warn(w)
         return
     _line("FAILURE", "bold red", "RED", "BOLD")
     if blind:
@@ -1044,6 +1050,9 @@ def exam_trace(rep: Report, blind: bool = False) -> None:
         _line("test     : " + f.call(rep.function), "bold", "BOLD")
         _line("expected : " + exp_text[:_DIFF_CLIP], "green", "GREEN")
         _line("got      : " + got_text[:_DIFF_CLIP], "red", "RED")
+    if show_warnings:
+        for w in rep.warnings:
+            warn(w)
 
 
 # --diff shows the full value (instead of the usual 70/26-char clip) plus

@@ -184,12 +184,20 @@ def compact_report_view(
 
 
 def exam_trace_view(
-    report: Report, function: str, blind: bool = False
+    report: Report,
+    function: str,
+    blind: bool = False,
+    show_warnings: bool = False,
 ) -> Group:
     """The exam's grademe, like the real one: SUCCESS or FAILURE, and on a
-    FAILURE a trace of the first failing test — nothing more."""
+    FAILURE a trace of the first failing test — nothing more (warnings are
+    only shown in `--relaxed` mode)."""
     if report.ok:
-        return Group(Text("SUCCESS", style="bold " + OK))
+        ok_lines: List[RenderableType] = [Text("SUCCESS", style="bold " + OK)]
+        if show_warnings and not blind:
+            for warning in report.warnings:
+                ok_lines.append(Text("⚠ " + warning, style="yellow"))
+        return Group(*ok_lines)
     lines: List[RenderableType] = [Text("FAILURE", style="bold " + KO)]
     if blind:
         return Group(*lines)
@@ -210,6 +218,9 @@ def exam_trace_view(
         grid.add_row("expected", Text(exp_text[:400], style=OK))
         grid.add_row("got", Text(got_text[:400], style=KO))
         lines.append(grid)
+    if show_warnings:
+        for warning in report.warnings:
+            lines.append(Text("⚠ " + warning, style="yellow"))
     return Group(*lines)
 
 
@@ -253,8 +264,7 @@ _INLINE_CODE = Theme({"markdown.code": "bold cyan"})
 
 
 class _GuideMarkdown(Markdown):
-    elements = dict(Markdown.elements, fence=_GuideCode,
-                    code_block=_GuideCode)
+    elements = dict(Markdown.elements, fence=_GuideCode, code_block=_GuideCode)
 
     def __rich_console__(
         self, console: Console, options: ConsoleOptions

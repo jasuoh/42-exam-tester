@@ -105,7 +105,9 @@ class Config(object):
         # latter only fails on what valgrind finds, so without turning
         # valgrind on itself "the harshest grading this tester can do"
         # would silently skip the leak/UB check entirely.
-        self.valgrind: bool = args.valgrind or args.strict
+        self.valgrind: bool = (
+            args.valgrind or args.strict_valgrind or args.strict
+        )
         self.strict_valgrind: bool = args.strict_valgrind or args.strict
         self.strict_forbidden: bool = args.strict_forbidden or args.strict
         # Exam-only realism, see exam_config() / exam_commands().
@@ -784,11 +786,19 @@ def main(argv: Optional[List[str]] = None) -> int:
         color=False if args.no_color else None,
     )
     cfg = Config(args)
-    notice = shell_common.migrate_layout(_SH, cfg)
-    if notice and not args.tui:
-        ui.note(notice)
+
+    if args.time_limit is not None and args.time_limit < 1:
+        ui.error("--time-limit must be >= 1 (minutes)")
+        return 2
+
+    if args.timeout < 1 or args.fuzz < 0 or args.show_fails < 0:
+        ui.error("--timeout must be >= 1, --fuzz >= 0 and --show-fails >= 0")
+        return 2
 
     if args.save_config:
+        if not settings.is_safe_cc(args.cc):
+            ui.error("invalid compiler name for --cc: %s" % args.cc)
+            return 2
         ok = settings.save_config(
             dict(
                 settings.load_config(),
@@ -815,14 +825,6 @@ def main(argv: Optional[List[str]] = None) -> int:
             ui.error("could not write %s" % settings.CONFIG_PATH)
         return 0 if ok else 1
 
-    if args.time_limit is not None and args.time_limit < 1:
-        ui.error("--time-limit must be >= 1 (minutes)")
-        return 2
-
-    if args.timeout < 1 or args.fuzz < 0:
-        ui.error("--timeout must be >= 1 and --fuzz must be >= 0")
-        return 2
-
     if args.stats:
         show_stats()
         return 0
@@ -839,9 +841,6 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.doctor:
         return shell_common.run_doctor(_SH, cfg)
-
-    if args.sync or args.sync_setup:
-        return shell_common.run_sync(_SH, cfg, args.sync_setup)
 
     if args.check:
         rng = random.Random(args.seed if args.seed is not None else 0)
@@ -894,6 +893,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.list_training:
         training_list_mode(interactive=False)
         return 0
+
+    notice = shell_common.migrate_layout(_SH, cfg)
+    if notice and not args.tui:
+        ui.note(notice)
+
+    if args.sync or args.sync_setup:
+        return shell_common.run_sync(_SH, cfg, args.sync_setup)
 
     if args.stub:
         name = resolve_exercise(args.stub)
