@@ -715,6 +715,9 @@ EXERCISES: Dict[str, Exercise] = {
             # a 0 inside the number (not only a leading one)
             ["105"],
             ["-1000"],
+            # all ASCII whitespace chars (9..13), not only spaces
+            ["\t\n\v\f\r -42"],
+            ["\t+99"],
         ],
     },
     "is_power_of_2": {
@@ -1252,7 +1255,13 @@ EXERCISES: Dict[str, Exercise] = {
             return (dst);
         }
         """),
-        "cases": [["hello"], [""], ["a"], ["Testing 123"]],
+        "cases": [
+            ["hello"],
+            [""],
+            ["a"],
+            ["Testing 123"],
+            ["with\ttabs & symbols!"],
+        ],
     },
     "ft_strpbrk": {
         "level": 2,
@@ -1905,6 +1914,9 @@ EXERCISES: Dict[str, Exercise] = {
             ["a"],
             # the very first character already missing
             ["o", "zc"],
+            # match relies on argv[2][0] (catches off-by-one j = 1)
+            ["abc", "axbxc"],
+            ["a", "ab"],
         ],
     },
     "epur_str": {
@@ -2938,6 +2950,9 @@ EXERCISES: Dict[str, Exercise] = {
             ["", "abc"],
             ["abc", ""],
             ["only_one"],
+            # match relies on argv[2][0] (catches off-by-one j = 1)
+            ["abc", "abxc"],
+            ["a", "ab"],
         ],
     },
     "pgcd": {
@@ -4028,6 +4043,7 @@ EXERCISES: Dict[str, Exercise] = {
             [["5"], (1, 1), (0, 0)],
             [["F00", "000", "000"], (3, 3), (0, 0)],
             [["111"], (3, 1), (5, 5)],
+            [["111"], (3, 1), (-1, 0)],
         ],
     },
     # ── EXTRA (practice only — never drawn by the exam) ────
