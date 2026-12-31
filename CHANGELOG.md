@@ -53,26 +53,44 @@ below as a GitHub Release. Entries before 0.2.0 are grouped by date.
   another buffer no longer passes.
 - **Sync:** archived and deleted solutions stay removed across devices.
   Files removed by sync are backed up; a newer edit can restore a file.
+  Remote URLs are validated (blocking git option injection and unsafe
+  transports), embedded credentials are redacted in output, and symlinks
+  inside a synced repository are ignored.
 - **Resume:** saved exams retain their time limit and grading rules,
-  including when resumed on another device. Invalid saved values and
-  exercises are rejected before opening the exam.
+  including when resumed on another device. Invalid saved values,
+  `saved_at: 0`, mismatched history/passed counts, and weakened strict
+  rules are rejected before opening the exam; the line-based exam now
+  auto-saves on every level entry like the app.
 - **Subject preview:** changing language after a search with no matches
   no longer brings back the previous exercise.
 - **The exam grades like the real one, again:**
   - every `grademe` of a level runs the same random tests, so grading
     unchanged code again can't turn FAILURE into SUCCESS;
   - the results line shows no passed/total score in the exam (Practice
-    still does).
+    still does);
+  - `--relaxed` exam warnings are now shown, and `--time-limit` is
+    checked before drawing the next level and after `grademe` returns.
 - **C tester:**
   - a program that crashes after printing every expected output fails
-    instead of passing;
+    instead of passing, and non-zero exit codes in program exercises
+    fail instead of passing;
   - output is compared with its `\r` intact, so `\r\n` no longer passes
-    for `\n`.
+    for `\n`;
+  - reference binaries run in a separate directory removed before student
+    code runs, case markers are randomized per run, `/* */` comments no
+    longer hide forbidden calls, `nm -u` checks compiled symbols, signal
+    deaths under valgrind fail instead of passing, and `ft_atoi`,
+    `wdmatch`, `hidenp`, `flood_fill`, and `ft_strdup` test more edge
+    cases.
 - **Python tester:**
   - a solution's `except Exception:` can no longer swallow the per-test
     time limit;
   - `from __future__ import annotations` is no longer a forbidden
-    import, so Rank 04/05 can be passed on Python 3.8.
+    import, so Rank 04/05 can be passed on Python 3.8;
+  - the grading subprocess runs isolated (`python -I -S`) without
+    receiving expected outputs, honors PEP 263 encodings in static
+    checks, catches dynamic `__import__` and aliased forbidden calls,
+    and checks dict key types strictly in `deep_eq()`.
 - **`py_cryptic_sorter`:** the subject now says `sorted()` and `.sort()`
   are forbidden — grading always failed them, but nothing told you.
 - **`e` with a broken `$EDITOR`:** an editor that isn't installed, or a

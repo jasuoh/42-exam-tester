@@ -567,7 +567,9 @@ class ExamModeAbortAtLevelPauseTests(unittest.TestCase):
     ) -> None:
         pause_effects = [None] * (N_LEVELS - 1) + [ui.Abort()]
         save, clear, summary = self._run(pause_effects, n_asks=N_LEVELS)
-        save.assert_not_called()
+        self.assertTrue(
+            all(c.args[3] is not None for c in save.call_args_list)
+        )
         clear.assert_called_once_with(examshell.TOOL)
         summary.assert_called_once()
         self.assertIn("PASSED", summary.call_args[0][0])
@@ -576,7 +578,8 @@ class ExamModeAbortAtLevelPauseTests(unittest.TestCase):
         self,
     ) -> None:
         save, clear, summary = self._run([ui.Abort()], n_asks=1)
-        save.assert_called_once()
+        self.assertGreaterEqual(save.call_count, 1)
+        self.assertIsNone(save.call_args.args[3])
         clear.assert_not_called()
         summary.assert_called_once()
         self.assertIn("ABORTED", summary.call_args[0][0])

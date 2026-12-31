@@ -37,12 +37,13 @@ instead of call arguments.
 from __future__ import annotations
 
 import os
+import random
 import re
+import secrets
 import shlex
 import shutil
 import signal
 import subprocess
-import random
 import tempfile
 import time
 from typing import (
@@ -55,13 +56,20 @@ from typing import (
     Mapping,
     Optional,
     Sequence,
+    Set,
     Tuple,
     cast,
 )
 
 from examshell import layout
 from examshell._types import Exercise
-from examshell.grader import MAX_TIMEOUTS, Report
+from examshell.grader import (
+    MAX_TIMEOUTS,
+    Report,
+    _kill_process_group,
+    _minimal_env,
+    _sandbox_preexec,
+)
 
 DEFAULT_TIMEOUT = (
     5  # seconds per case (program mode) / per whole run (function mode)
@@ -206,16 +214,23 @@ def c_char_literal(ch: str) -> str:
     return "'" + body + "'"
 
 
+_HEX_DIGITS = "0123456789abcdefABCDEF"
+
+
 def c_string_literal(s: str) -> str:
     escapes = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\t": "\\t", "\r": "\\r"}
     out = ['"']
-    for ch in s:
+    for idx, ch in enumerate(s):
         if ch in escapes:
             out.append(escapes[ch])
         elif 32 <= ord(ch) < 127:
             out.append(ch)
         else:
             out.append("\\x%02x" % ord(ch))
+            if idx + 1 < len(s) and s[idx + 1] in _HEX_DIGITS:
+                # ISO C \x consumes every following hex digit; splitting the
+                # string literal keeps the byte exact.
+                out.append('""')
     out.append('"')
     return "".join(out)
 
@@ -877,7 +892,10 @@ def _emit_args(
 
 
 def render_call(
-    ex: Exercise, args: Sequence[Any], index: Optional[int] = None
+    ex: Exercise,
+    args: Sequence[Any],
+    index: Optional[int] = None,
+    delim: str = CASE_DELIM,
 ) -> str:
     """One example call as a C block. Used both for the harness (with an
     index, so its output is delimited) and the stub's SELF_TEST snippet
@@ -886,7 +904,7 @@ def render_call(
     decls, call_args, refs = _emit_args(ex, args)
     lines: List[str] = []
     if index is not None:
-        lines.append('printf("' + CASE_DELIM + str(index) + '===\\n");')
+        lines.append('printf("' + delim + str(index) + '===\\n");')
     lines.extend(decls)
     call_expr = ex["function"] + "(" + ", ".join(call_args) + ")"
     returns = ex.get("returns", "void")
@@ -1038,7 +1056,9 @@ def needed_helpers_c(ex: Exercise) -> str:
 
 
 def generate_harness(
-    ex: Exercise, cases: Optional[Sequence[Sequence[Any]]] = None
+    ex: Exercise,
+    cases: Optional[Sequence[Sequence[Any]]] = None,
+    delim: str = CASE_DELIM,
 ) -> str:
     """The full harness.c source: preamble + one main() looping every case.
 
@@ -1048,7 +1068,8 @@ def generate_harness(
     if cases is None:
         cases = ex["cases"]
     blocks = "\n".join(
-        render_call(ex, args, index=i) for i, args in enumerate(cases)
+        render_call(ex, args, index=i, delim=delim)
+        for i, args in enumerate(cases)
     )
     header = header_filename(ex)
     header_include = '#include "%s"\n' % header if header else ""
@@ -1086,6 +1107,9 @@ def _strip_comments_and_strings(src: str) -> str:
         two = src[i:pair_end]
         if two == "/*":
             end = src.find("*/", i + 2)
+            # In C, a comment separates tokens like a space — deleting it
+            # would merge `return/* */atoi(s)` into `returnatoi(s)`.
+            out.append(" ")
             i = n if end == -1 else end + 2
         elif two == "//":
             end = src.find("\n", i)
@@ -1150,6 +1174,50 @@ def find_forbidden(
     return found
 
 
+_LIFECYCLE_ATTR_RE = re.compile(r"\b(?:__)?constructor(?:__)?\b")
+
+
+def _has_lifecycle_attr(stripped_src: str) -> bool:
+    """True when C source uses GCC/Clang constructor attributes that run
+    before the grading harness's main()."""
+    return _LIFECYCLE_ATTR_RE.search(stripped_src) is not None
+
+
+def _nm_forbidden_symbols(
+    obj_path: str, forbidden_names: Iterable[str]
+) -> List[str]:
+    """Check undefined symbols in a compiled object file via `nm -u` so
+    preprocessor tricks (`##`, line splicing, `(atoi)(s)`, helper headers)
+    cannot hide a banned library call."""
+    wanted = set(forbidden_names)
+    if not wanted or not shutil.which("nm"):
+        return []
+    try:
+        proc = subprocess.run(
+            ["nm", "-u", obj_path],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=5,
+            text=True,
+            errors="replace",
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if proc.returncode != 0:
+        return []
+    found: Set[str] = set()
+    for line in proc.stdout.splitlines():
+        parts = line.split()
+        if not parts:
+            continue
+        sym = parts[-1].split("@")[0]
+        if sym in wanted:
+            found.add(sym)
+        elif sym.startswith("_") and sym[1:] in wanted:
+            found.add(sym[1:])
+    return sorted(found)
+
+
 # ══════════════════════════════════════════════════════════════
 #  STATIC CHECK  ·  source display (--diff's inline code panel)
 # ══════════════════════════════════════════════════════════════
@@ -1198,9 +1266,10 @@ def extract_function_source(
     There's no C parser available here (see _strip_comments_and_strings()'s
     own docstring for the same trade-off this project already accepts
     elsewhere), so this scans a comment/string-free VIEW of the source for
-    '<something> function_name(' at the start of a line, then counts
-    braces the same comment/string-safe way — but every position used to
-    slice the final result maps back to the real, original source.
+    '<something> function_name(' at the start of a line, skips forward
+    declarations (where ';' precedes '{'), then counts braces the same
+    comment/string-safe way — but every position used to slice the final
+    result maps back to the real, original source.
 
     Returns None on any failure (file unreadable, function not found,
     unbalanced braces) — must never be able to crash grading.
@@ -1213,27 +1282,27 @@ def extract_function_source(
     real = list(_real_chars(src))
     filtered = "".join(ch for _, ch in real)
     sig_re = re.compile(_SIG_START_RE_TEMPLATE % re.escape(function_name))
-    m = sig_re.search(filtered)
-    if not m:
-        return None
-    sig_start = real[m.start()][0]
-    # Resume the same real-char scan right after the signature match to
-    # find the function's opening brace, then count depth from there —
-    # both steps skip string/comment content via _real_chars(), and both
-    # report positions in the ORIGINAL source.
-    tail = [(i, ch) for i, ch in real if i >= real[m.end() - 1][0]]
-    depth = 0
-    body_start: Optional[int] = None
-    for i, ch in tail:
-        if ch == "{":
-            if body_start is None:
-                body_start = i
-            depth += 1
-        elif ch == "}" and body_start is not None:
-            depth -= 1
-            if depth == 0:
-                sig_end = i + 1
-                return src[sig_start:sig_end].strip()
+    for m in sig_re.finditer(filtered):
+        sig_start = real[m.start()][0]
+        tail = [(i, ch) for i, ch in real if i >= real[m.end() - 1][0]]
+        depth = 0
+        body_start: Optional[int] = None
+        is_forward_decl = False
+        for i, ch in tail:
+            if body_start is None and ch == ";":
+                is_forward_decl = True
+                break
+            if ch == "{":
+                if body_start is None:
+                    body_start = i
+                depth += 1
+            elif ch == "}" and body_start is not None:
+                depth -= 1
+                if depth == 0:
+                    sig_end = i + 1
+                    return src[sig_start:sig_end].strip()
+        if not is_forward_decl:
+            break
     return None
 
 
@@ -1270,35 +1339,63 @@ def compile_c(
     return proc.returncode == 0, proc.stderr
 
 
+def _run_bin_exec(
+    path: str,
+    timeout: float = DEFAULT_TIMEOUT,
+    argv: Optional[Sequence[str]] = None,
+    cwd: Optional[str] = None,
+    isolate: bool = False,
+) -> Tuple[str, Optional[str], int]:
+    """Execute `path` and return (stdout, crash_note, returncode).
+
+    When `isolate=True`, runs in a new session with POSIX RLIMITs, stripped
+    env, and process-group kill on timeout so forked children cannot outlive
+    grading.
+    """
+    cmd = [path] + list(argv or ())
+    cpu_cap = max(int(timeout) + 2, 2)
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=cwd,
+        env=_minimal_env() if isolate else None,
+        start_new_session=(isolate and os.name == "posix"),
+        preexec_fn=_sandbox_preexec(cpu_cap) if isolate else None,
+    )
+    try:
+        stdout_bytes, _stderr_bytes = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_process_group(proc)
+        try:
+            proc.communicate(timeout=2)
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+        return "", "TIMEOUT", -1
+    out = stdout_bytes.decode("utf-8", errors="replace")
+    if proc.returncode < 0:
+        try:
+            name = signal.Signals(-proc.returncode).name
+        except ValueError:
+            name = "signal %d" % (-proc.returncode)
+        return out, "CRASHED:" + name, proc.returncode
+    return out, None, proc.returncode
+
+
 def run_bin(
     path: str,
     timeout: float = DEFAULT_TIMEOUT,
     argv: Optional[Sequence[str]] = None,
+    cwd: Optional[str] = None,
 ) -> Tuple[str, Optional[str]]:
     """Returns (stdout, crash_note). crash_note is None on a clean exit.
 
     stdout is read as bytes and decoded here, not with text=True: text
     mode translates "\r\n" and "\r" to "\n", and a solution printing
     "\r\n" must fail like it does in the real exam."""
-    cmd = [path] + list(argv or ())
-    try:
-        proc = subprocess.run(
-            cmd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired:
-        return "", "TIMEOUT"
-    out = proc.stdout.decode("utf-8", errors="replace")
-    if proc.returncode < 0:
-        try:
-            name = signal.Signals(-proc.returncode).name
-        except ValueError:
-            name = "signal %d" % (-proc.returncode)
-        return out, "CRASHED:" + name
-    return out, None
+    out, crash, _rc = _run_bin_exec(path, timeout, argv=argv, cwd=cwd)
+    return out, crash
 
 
 def have_valgrind() -> bool:
@@ -1309,6 +1406,7 @@ def run_valgrind(
     path: str,
     timeout: float = DEFAULT_TIMEOUT,
     argv: Optional[Sequence[str]] = None,
+    cwd: Optional[str] = None,
 ) -> Tuple[bool, str]:
     """Run `path` under valgrind's full leak checker.
 
@@ -1328,22 +1426,31 @@ def run_valgrind(
         "-q",
         path,
     ] + list(argv or ())
+    kwargs: Dict[str, Any] = {
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "timeout": timeout * VALGRIND_TIMEOUT_MULT,
+        "text": True,
+        "errors": "replace",
+    }
+    if cwd is not None:
+        kwargs["cwd"] = cwd
     try:
-        proc = subprocess.run(
-            cmd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout * VALGRIND_TIMEOUT_MULT,
-            text=True,
-            errors="replace",
-        )
+        proc = subprocess.run(cmd, **kwargs)
     except subprocess.TimeoutExpired:
         return (
             False,
             "valgrind timed out — the program may just be slow "
             "under instrumentation, not necessarily an infinite loop",
         )
+    if proc.returncode < 0:
+        try:
+            name = signal.Signals(-proc.returncode).name
+        except ValueError:
+            name = "signal %d" % (-proc.returncode)
+        detail = proc.stderr[:800].strip()
+        return False, detail or ("killed by %s under valgrind" % name)
     # --error-exitcode only overrides the exit code when valgrind ITSELF
     # found an error; a clean run passes the TRACED PROGRAM's own exit
     # code straight through, which can coincidentally equal
@@ -1362,14 +1469,23 @@ def run_valgrind(
     return True, ""
 
 
-def split_cases(output: str) -> Dict[int, str]:
+def split_cases(output: str, delim: str = CASE_DELIM) -> Dict[int, str]:
     """{case_index: chunk_text} parsed from a harness run's stdout."""
-    matches = list(_CASE_RE.finditer(output))
+    pattern = (
+        _CASE_RE
+        if delim == CASE_DELIM
+        else re.compile(re.escape(delim) + r"(\d+)===\n")
+    )
+    matches = list(pattern.finditer(output))
     chunks: Dict[int, str] = {}
     for i, m in enumerate(matches):
+        idx = int(m.group(1))
         start = m.end()
         end = matches[i + 1].start() if i + 1 < len(matches) else len(output)
-        chunks[int(m.group(1))] = output[start:end]
+        if idx in chunks:
+            chunks[idx] = "[duplicate case marker %d]" % idx
+        else:
+            chunks[idx] = output[start:end]
     return chunks
 
 
@@ -1466,6 +1582,11 @@ def _grade_function(
     with open(path, encoding="utf-8", errors="replace") as fh:
         raw = fh.read()
     stripped = _strip_comments_and_strings(raw)
+    if _has_lifecycle_attr(stripped):
+        return report.fail(
+            "FORBIDDEN_CALL",
+            "constructor/destructor attributes are not allowed",
+        )
 
     # No static "does this file contain main(" pre-check: the stub ships an
     # example main() guarded by `#ifdef SELF_TEST`, which a text scan can't
@@ -1473,7 +1594,8 @@ def _grade_function(
     # a genuine unguarded main() is left to the real compiler: it collides
     # with the harness's own main() at link time (see the duplicate-symbol
     # detection below), which is both correct and simpler.
-    forbidden = find_forbidden(stripped, ex.get("forbidden", ()))
+    forbidden_names = tuple(ex.get("forbidden", ()))
+    forbidden = find_forbidden(stripped, forbidden_names)
     if forbidden:
         report.warnings.append(
             "forbidden call found for this exercise: %s" % ", ".join(forbidden)
@@ -1481,10 +1603,60 @@ def _grade_function(
         if strict_forbidden:
             return report.fail("FORBIDDEN_CALL", ", ".join(forbidden))
 
+    delim = "===CASE-%s " % secrets.token_hex(8)
+    header = header_filename(ex)
+    try:
+        harness_src = generate_harness(ex, cases, delim=delim)
+    except Exception as exc:
+        return report.fail(
+            "BANK_ERROR",
+            "%s: harness codegen crashed (%s: %s)"
+            % (ex_name, type(exc).__name__, exc),
+        )
+
+    # Compile and run the reference binary in its own directory and remove it
+    # completely BEFORE compiling/running the student binary so student code
+    # can never locate or exec the sibling `ref` executable or read `oracle.c`.
+    ref_dir = tempfile.mkdtemp(prefix="c-exam-ref-")
+    try:
+        ref_includes: List[str] = []
+        if header:
+            with open(
+                os.path.join(ref_dir, header), "w", encoding="utf-8"
+            ) as fh:
+                fh.write(header_content(header))
+            ref_includes.append(ref_dir)
+        ref_harness = os.path.join(ref_dir, "harness.c")
+        with open(ref_harness, "w", encoding="utf-8") as fh:
+            fh.write(harness_src)
+        oracle_path = os.path.join(ref_dir, "oracle.c")
+        with open(oracle_path, "w", encoding="utf-8") as fh:
+            fh.write(ex["oracle_c"])
+        ref_bin = os.path.join(ref_dir, "ref")
+        ok, err = compile_c(
+            [oracle_path, ref_harness],
+            ref_bin,
+            cc,
+            include_dirs=ref_includes,
+        )
+        if not ok:
+            return report.fail(
+                "BANK_ERROR",
+                "%s: reference implementation fails to compile:\n%s"
+                % (ex_name, err[:800]),
+            )
+        ref_out, ref_crash, _ref_rc = _run_bin_exec(ref_bin, timeout)
+        if ref_crash:
+            return report.fail(
+                "BANK_ERROR", "%s: reference binary %s" % (ex_name, ref_crash)
+            )
+    finally:
+        shutil.rmtree(ref_dir, ignore_errors=True)
+
     workdir = tempfile.mkdtemp(prefix="c-exam-")
+    run_dir = tempfile.mkdtemp(prefix="c-exam-run-")
     try:
         include_dirs: List[str] = []
-        header = header_filename(ex)
         if header:
             with open(
                 os.path.join(workdir, header), "w", encoding="utf-8"
@@ -1492,48 +1664,35 @@ def _grade_function(
                 fh.write(header_content(header))
             include_dirs.append(workdir)
 
-        # Codegen itself (render_call(), a return_len callable, ...) can
-        # raise on a value it doesn't expect — reachable even for an
-        # exercise whose curated cases always codegen cleanly, since fuzz
-        # cases exercise it with values the bank author never tried. Same
-        # BANK_ERROR treatment as a reference that fails to compile below:
-        # a bank/codegen bug is never the student's fault, and must never
-        # surface as a raw traceback mid-exam (see the module docstring).
-        try:
-            harness_src = generate_harness(ex, cases)
-        except Exception as exc:
-            return report.fail(
-                "BANK_ERROR",
-                "%s: harness codegen crashed (%s: %s)"
-                % (ex_name, type(exc).__name__, exc),
-            )
         harness_path = os.path.join(workdir, "harness.c")
         with open(harness_path, "w", encoding="utf-8") as fh:
             fh.write(harness_src)
 
-        oracle_path = os.path.join(workdir, "oracle.c")
-        with open(oracle_path, "w", encoding="utf-8") as fh:
-            fh.write(ex["oracle_c"])
-
-        ref_bin = os.path.join(workdir, "ref")
-        ok, err = compile_c(
-            [oracle_path, harness_path], ref_bin, cc, include_dirs=include_dirs
+        extra = ["-Werror"] if strict_norm else []
+        student_obj = os.path.join(workdir, "student.o")
+        ok_obj, err_obj = compile_c(
+            [path],
+            student_obj,
+            cc,
+            extra_flags=extra + ["-c"],
+            include_dirs=include_dirs,
         )
-        if not ok:
-            # A real bank/codegen bug, not the student's fault — never let it
-            # surface as a raw traceback mid-exam (fuzz cases make this path
-            # reachable even for exercises whose curated cases always
-            # compiled).
-            return report.fail(
-                "BANK_ERROR",
-                "%s: reference implementation fails to compile:\n%s"
-                % (ex_name, err[:800]),
-            )
+        if not ok_obj:
+            return report.fail("COMPILE_ERROR", _compile_error_detail(err_obj))
+
+        if not forbidden and forbidden_names:
+            nm_forb = _nm_forbidden_symbols(student_obj, forbidden_names)
+            if nm_forb:
+                report.warnings.append(
+                    "forbidden call found for this exercise: %s"
+                    % ", ".join(nm_forb)
+                )
+                if strict_forbidden:
+                    return report.fail("FORBIDDEN_CALL", ", ".join(nm_forb))
 
         student_bin = os.path.join(workdir, "student")
-        extra = ["-Werror"] if strict_norm else []
         ok, err = compile_c(
-            [path, harness_path],
+            [student_obj, harness_path],
             student_bin,
             cc,
             extra_flags=extra,
@@ -1547,20 +1706,22 @@ def _grade_function(
                     % ex["function"],
                 )
             return report.fail("COMPILE_ERROR", _compile_error_detail(err))
-        if err.strip():
+        warn_text = (err_obj + "\n" + err).strip()
+        if warn_text:
             report.warnings.append(
                 "compiler warning (fix it — the real exam compiles with "
                 "-Wall -Wextra too; --strict-norm makes this fatal):\n"
-                + err[:500]
+                + warn_text[:500]
             )
+        try:
+            os.remove(harness_path)
+            os.remove(student_obj)
+        except OSError:
+            pass
 
-        ref_out, ref_crash = run_bin(ref_bin, timeout)
-        if ref_crash:
-            return report.fail(
-                "BANK_ERROR", "%s: reference binary %s" % (ex_name, ref_crash)
-            )
-
-        stu_out, stu_crash = run_bin(student_bin, timeout)
+        stu_out, stu_crash, stu_rc = _run_bin_exec(
+            student_bin, timeout, cwd=run_dir, isolate=True
+        )
         report.duration = time.time() - started
 
         if stu_crash == "TIMEOUT":
@@ -1576,7 +1737,9 @@ def _grade_function(
             # one valgrind pass covers every case: the harness's own main()
             # already loops through curated + fuzz cases inside this single
             # binary/process.
-            vg_clean, vg_detail = run_valgrind(student_bin, timeout)
+            vg_clean, vg_detail = run_valgrind(
+                student_bin, timeout, cwd=run_dir
+            )
             if not vg_clean:
                 # Appended before the strict_valgrind fail-out below too —
                 # ui.report() prints warnings even on a fatal Report, and
@@ -1592,8 +1755,8 @@ def _grade_function(
                     return report.fail("VALGRIND_ERRORS", vg_detail)
 
         n = len(cases)
-        ref_chunks = split_cases(ref_out)
-        stu_chunks = split_cases(stu_out)
+        ref_chunks = split_cases(ref_out, delim=delim)
+        stu_chunks = split_cases(stu_out, delim=delim)
         report.total = n
         # On a crash (SIGSEGV, ...) the last case that started is the one
         # that crashed, and nothing after it ran — say so in the report
@@ -1644,9 +1807,15 @@ def _grade_function(
                 "at the end of a call or at exit (a bad free(), a buffer "
                 "overflow on the stack, ...)" % crash,
             )
+        if stu_rc != 0 and report.passed == n:
+            return report.fail(
+                "CRASHED",
+                "exited with non-zero status %d" % stu_rc,
+            )
         return report
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
+        shutil.rmtree(run_dir, ignore_errors=True)
 
 
 def _grade_program(
@@ -1677,7 +1846,13 @@ def _grade_program(
     with open(path, encoding="utf-8", errors="replace") as fh:
         raw = fh.read()
     stripped = _strip_comments_and_strings(raw)
-    forbidden = find_forbidden(stripped, ex.get("forbidden", ()))
+    if _has_lifecycle_attr(stripped):
+        return report.fail(
+            "FORBIDDEN_CALL",
+            "constructor/destructor attributes are not allowed",
+        )
+    forbidden_names = tuple(ex.get("forbidden", ()))
+    forbidden = find_forbidden(stripped, forbidden_names)
     if forbidden:
         report.warnings.append(
             "forbidden call found for this exercise: %s" % ", ".join(forbidden)
@@ -1685,13 +1860,20 @@ def _grade_program(
         if strict_forbidden:
             return report.fail("FORBIDDEN_CALL", ", ".join(forbidden))
 
-    workdir = tempfile.mkdtemp(prefix="c-exam-")
+    cases = list(ex["cases"])
+    if fuzz and rng is not None and is_fuzzable(ex):
+        cases += [fuzz_argv(ex["fuzz_argv"], rng) for _ in range(fuzz)]
+
+    # Compile and run the reference program across all cases in its own
+    # directory, then delete it BEFORE compiling/running the student binary.
+    ref_outputs: List[Tuple[str, int]] = []
+    ref_dir = tempfile.mkdtemp(prefix="c-exam-ref-")
     try:
-        oracle_path = os.path.join(workdir, "oracle.c")
+        oracle_path = os.path.join(ref_dir, "oracle.c")
         with open(oracle_path, "w", encoding="utf-8") as fh:
             fh.write(ex["oracle_c"])
 
-        ref_bin = os.path.join(workdir, "ref")
+        ref_bin = os.path.join(ref_dir, "ref")
         ok, err = compile_c([oracle_path], ref_bin, cc)
         if not ok:
             return report.fail(
@@ -1699,34 +1881,62 @@ def _grade_program(
                 "%s: reference program fails to compile:\n%s"
                 % (ex_name, err[:800]),
             )
-
-        student_bin = os.path.join(workdir, "student")
-        extra = ["-Werror"] if strict_norm else []
-        ok, err = compile_c([path], student_bin, cc, extra_flags=extra)
-        if not ok:
-            return report.fail("COMPILE_ERROR", _compile_error_detail(err))
-        if err.strip():
-            report.warnings.append(
-                "compiler warning (fix it — the real exam compiles with "
-                "-Wall -Wextra too; --strict-norm makes this fatal):\n"
-                + err[:500]
-            )
-
-        run_valgrind_ok = valgrind and have_valgrind()
-        vg_issues: List[Tuple[int, str]] = []
-        cases = list(ex["cases"])
-        if fuzz and rng is not None and is_fuzzable(ex):
-            cases += [fuzz_argv(ex["fuzz_argv"], rng) for _ in range(fuzz)]
-        report.total = len(cases)
-        streak = 0
         for i, argv in enumerate(cases):
-            ref_out, ref_crash = run_bin(ref_bin, timeout, argv=argv)
+            ref_out, ref_crash, ref_rc = _run_bin_exec(
+                ref_bin, timeout, argv=argv
+            )
             if ref_crash:
                 return report.fail(
                     "BANK_ERROR",
                     "%s: reference program %s on case %d"
                     % (ex_name, ref_crash, i),
                 )
+            ref_outputs.append((ref_out, ref_rc))
+    finally:
+        shutil.rmtree(ref_dir, ignore_errors=True)
+
+    workdir = tempfile.mkdtemp(prefix="c-exam-")
+    run_dir = tempfile.mkdtemp(prefix="c-exam-run-")
+    try:
+        extra = ["-Werror"] if strict_norm else []
+        student_obj = os.path.join(workdir, "student.o")
+        ok_obj, err_obj = compile_c(
+            [path], student_obj, cc, extra_flags=extra + ["-c"]
+        )
+        if not ok_obj:
+            return report.fail("COMPILE_ERROR", _compile_error_detail(err_obj))
+
+        if not forbidden and forbidden_names:
+            nm_forb = _nm_forbidden_symbols(student_obj, forbidden_names)
+            if nm_forb:
+                report.warnings.append(
+                    "forbidden call found for this exercise: %s"
+                    % ", ".join(nm_forb)
+                )
+                if strict_forbidden:
+                    return report.fail("FORBIDDEN_CALL", ", ".join(nm_forb))
+
+        student_bin = os.path.join(workdir, "student")
+        ok, err = compile_c([student_obj], student_bin, cc, extra_flags=extra)
+        if not ok:
+            return report.fail("COMPILE_ERROR", _compile_error_detail(err))
+        warn_text = (err_obj + "\n" + err).strip()
+        if warn_text:
+            report.warnings.append(
+                "compiler warning (fix it — the real exam compiles with "
+                "-Wall -Wextra too; --strict-norm makes this fatal):\n"
+                + warn_text[:500]
+            )
+        try:
+            os.remove(student_obj)
+        except OSError:
+            pass
+
+        run_valgrind_ok = valgrind and have_valgrind()
+        vg_issues: List[Tuple[int, str]] = []
+        report.total = len(cases)
+        streak = 0
+        for i, (argv, (ref_out, ref_rc)) in enumerate(zip(cases, ref_outputs)):
             # Same bail-out as the Python sandbox (examshell/grader.py's
             # MAX_TIMEOUTS): an infinite loop would otherwise cost the full
             # timeout on EVERY remaining case — 30s+ of staring at a spinner.
@@ -1741,7 +1951,9 @@ def _grade_program(
                     )
                 )
                 continue
-            stu_out, stu_crash = run_bin(student_bin, timeout, argv=argv)
+            stu_out, stu_crash, stu_rc = _run_bin_exec(
+                student_bin, timeout, argv=argv, cwd=run_dir, isolate=True
+            )
             streak = streak + 1 if stu_crash == "TIMEOUT" else 0
             if stu_crash:
                 note = stu_crash.split(":", 1)[-1]
@@ -1759,8 +1971,18 @@ def _grade_program(
                     )
                 )
                 continue
-            if stu_out == ref_out:
+            if stu_out == ref_out and stu_rc == ref_rc:
                 report.passed += 1
+            elif stu_out == ref_out and stu_rc != ref_rc:
+                report.failures.append(
+                    CFailure(
+                        i,
+                        ref_out,
+                        "[exit code %d, expected %d]" % (stu_rc, ref_rc),
+                        args=argv,
+                        program=True,
+                    )
+                )
             else:
                 # Raw, NOT rstrip()'d like the function-kind chunks above:
                 # there the trailing newline is the harness's own, here it
@@ -1772,13 +1994,14 @@ def _grade_program(
                 )
             if run_valgrind_ok:
                 vg_clean, vg_detail = run_valgrind(
-                    student_bin, timeout, argv=argv
+                    student_bin, timeout, argv=argv, cwd=run_dir
                 )
                 if not vg_clean:
                     vg_issues.append((i, vg_detail))
                     if strict_valgrind:
                         break
 
+        report.duration = time.time() - started
         if vg_issues:
             # Appended before the strict_valgrind fail-out below too — see
             # the matching comment in _grade_function.
@@ -1800,10 +2023,10 @@ def _grade_program(
                     "case %d: %s" % (vg_issues[0][0], vg_issues[0][1]),
                 )
 
-        report.duration = time.time() - started
         return report
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
+        shutil.rmtree(run_dir, ignore_errors=True)
 
 
 # ══════════════════════════════════════════════════════════════

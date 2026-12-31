@@ -843,7 +843,17 @@ def run_tui_on_last_exam(
 
     keep = {
         k: getattr(cfg, k, None)
-        for k in ("relaxed", "time_limit", "blind", "no_update_check")
+        for k in (
+            "relaxed",
+            "time_limit",
+            "blind",
+            "no_update_check",
+            "seed",
+            "timeout",
+            "fuzz",
+            "diff",
+            "show_fails",
+        )
     }
     # c_rendu/ was migrated with every folder sync carries (main())
     c_cfg = c_shell.default_config(**keep)
@@ -942,9 +952,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     # Without --rank, the rank picked last (rank_menu(), the full-screen
     # app) — except for --check, where no --rank means every rank.
     use_rank(args.rank or (None if args.check else saved_rank()))
-    notice = shell_common.migrate_layout(_SH, cfg)
-    if notice and not args.tui:
-        ui.note(notice)
+
+    if args.time_limit is not None and args.time_limit < 1:
+        ui.error("--time-limit must be >= 1 (minutes)")
+        return 2
+
+    if args.timeout < 1 or args.fuzz < 0 or args.show_fails < 0:
+        ui.error("--timeout must be >= 1, --fuzz >= 0 and --show-fails >= 0")
+        return 2
 
     if args.save_config:
         ok = settings.save_config(
@@ -971,14 +986,6 @@ def main(argv: Optional[List[str]] = None) -> int:
             ui.error("could not write %s" % settings.CONFIG_PATH)
         return 0 if ok else 1
 
-    if args.time_limit is not None and args.time_limit < 1:
-        ui.error("--time-limit must be >= 1 (minutes)")
-        return 2
-
-    if args.timeout < 1 or args.fuzz < 0:
-        ui.error("--timeout must be >= 1 and --fuzz must be >= 0")
-        return 2
-
     if args.stats:
         show_stats()
         return 0
@@ -995,9 +1002,6 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.doctor:
         return shell_common.run_doctor(_SH, cfg)
-
-    if args.sync or args.sync_setup:
-        return shell_common.run_sync(_SH, cfg, args.sync_setup)
 
     if args.list_ranks:
         list_ranks()
@@ -1021,6 +1025,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.list_training:
         training_list_mode(interactive=False)
         return 0
+
+    notice = shell_common.migrate_layout(_SH, cfg)
+    if notice and not args.tui:
+        ui.note(notice)
+
+    if args.sync or args.sync_setup:
+        return shell_common.run_sync(_SH, cfg, args.sync_setup)
 
     if args.stub:
         name = resolve_exercise(args.stub)

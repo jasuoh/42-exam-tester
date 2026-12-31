@@ -63,6 +63,7 @@ jobs:
         if: steps.version.outputs.exists == 'false'
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          REPO: ${{ github.repository }}
         run: |
           # Everything from "## <version>" up to (not including) the next "## ".
           awk -v v="$VERSION" '
@@ -78,7 +79,7 @@ jobs:
             echo "---"
             echo "**Install / update:**"
             echo '```bash'
-            echo 'uv tool install --python 3.12 "examshell[tui] @ git+https://github.com/${{ github.repository }}"'
+            printf 'uv tool install --python 3.12 "examshell[tui] @ git+https://github.com/%s"\n' "$REPO"
             echo 'uv tool upgrade examshell          # if you already have it'
             echo 'make update                        # in a git clone'
             echo '```'

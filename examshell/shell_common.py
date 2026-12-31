@@ -459,7 +459,8 @@ def archive_exam_solutions(sh: Tester, cfg: TesterConfig) -> Optional[str]:
     names = [
         n
         for n in sorted(exam_exercises)
-        if os.path.isfile(solution_path(sh, n, cfg))
+        if not os.path.islink(os.path.join(cfg.rendu, n))
+        and os.path.isfile(solution_path(sh, n, cfg))
     ]
     if not names:
         return None
@@ -469,14 +470,21 @@ def archive_exam_solutions(sh: Tester, cfg: TesterConfig) -> Optional[str]:
         time.strftime("%Y%m%d-%H%M%S", time.localtime(time.time())),
     )
     folder, n = base, 1
-    while os.path.exists(folder):
-        n += 1
-        folder = "%s-%d" % (base, n)
-    os.makedirs(folder)
+    while True:
+        try:
+            os.makedirs(folder, exist_ok=False)
+            break
+        except FileExistsError:
+            n += 1
+            folder = "%s-%d" % (base, n)
+        except OSError:
+            return None
     keys: List[str] = []
     try:
         for name in names:
             source = os.path.join(cfg.rendu, name)
+            if os.path.islink(source):
+                continue
             found: List[str] = []
             for dirpath, _dirs, files in os.walk(source):
                 for fname in files:
@@ -489,7 +497,7 @@ def archive_exam_solutions(sh: Tester, cfg: TesterConfig) -> Optional[str]:
         # so sync can't mistake their missing files for plain deletions
         if keys:
             sync.mark_removed(cfg.rendu, keys)
-    return folder
+    return folder if keys else None
 
 
 class ExamRun(object):
@@ -537,9 +545,18 @@ class ExamRun(object):
         for key, value in saved.get("rules", {}).items():
             if key in session_store.EXAM_RULES and hasattr(self.cfg, key):
                 setattr(self.cfg, key, value)
+        # Re-enforce strict exam flags when not relaxed so a hand-edited save
+        # cannot disable strict_imports/strict_norm/strict_forbidden/bare_stub.
+        if not getattr(self.cfg, "relaxed", False):
+            self.cfg = exam_config(self.sh, self.cfg)
         # never in the future: a save synced from a device whose clock is
         # ahead must not hand out extra time
-        anchor = min(saved.get("saved_at") or now, now)
+        raw_saved_at = saved.get("saved_at")
+        anchor = (
+            min(float(raw_saved_at), now)
+            if isinstance(raw_saved_at, (int, float)) and raw_saved_at > 0
+            else now
+        )
         s = self.session
         s.login = saved["login"]
         s.level = saved["level"]
@@ -716,7 +733,8 @@ def grade_exercise(
     if mode == "exam":
         # The real grademe shows the first failing test, nothing more —
         # all failures, edge-case labels and the score are Practice.
-        ui.exam_trace(report, blind)
+        relaxed = getattr(cfg, "relaxed", False)
+        ui.exam_trace(report, blind, show_warnings=relaxed)
     else:
         ui.report(
             report, cfg.show_fails, cfg.diff, solution_path(sh, ex_name, cfg)
@@ -934,7 +952,10 @@ def exam_mode(sh: Tester, cfg: TesterConfig) -> None:
     commands = exam_commands(sh, cfg)
     first_screen = True
     while not run.finished:
+        if _times_up(sh, run):
+            return
         run.ensure_exercise()
+        run.save()
         sh.show_subject(run.current_ex, cfg, session)
         ui.commands(commands)
         if first_screen:  # once per exam start, under the first subject
@@ -963,9 +984,12 @@ def exam_mode(sh: Tester, cfg: TesterConfig) -> None:
 
             if cmd in ("grademe", "g"):
                 run.begin_attempt()
-                if sh.grade_exercise(
+                passed = sh.grade_exercise(
                     run.current_ex, run.grade_rng, cfg, mode="exam"
-                ):
+                )
+                if _times_up(sh, run):
+                    return
+                if passed:
                     cleared = session.level
                     last = run.pass_level()
                     ui.level_cleared(cleared)
@@ -998,6 +1022,7 @@ def exam_mode(sh: Tester, cfg: TesterConfig) -> None:
                 )
             elif cmd == "new":
                 run.redraw()
+                run.save()
                 sh.show_subject(run.current_ex, cfg, session)
                 ui.commands(commands)
                 ui.info("New exercise drawn for level %d." % session.level)
@@ -1139,7 +1164,7 @@ def _pick(choice: str, shown: Sequence[Tuple[Any, ...]]) -> Optional[str]:
 def practice_mode(
     sh: Tester, cfg: TesterConfig, ex_name: Optional[str] = None
 ) -> None:
-    rng = random.Random()
+    rng = random.Random(cfg.seed)
     if ex_name:
         sh.practice_one(ex_name, cfg, rng)
         return
@@ -1209,7 +1234,7 @@ def training_mode(
     is either a real difficulty name, None ("all"), or the "weak" sentinel
     (see weak_entries()) — not a difficulty, but reuses the exact same
     filter/pick loop."""
-    rng = random.Random()
+    rng = random.Random(cfg.seed)
     if ex_name:
         sh.practice_one(ex_name, cfg, rng, mode="train")
         return
@@ -1350,7 +1375,7 @@ def drill_mode(sh: Tester, cfg: TesterConfig, n: int = DRILL_SIZE) -> None:
         name for _, _, name, _, standard in sh.exercise_entries() if standard
     ]
     queue = stats.drill_queue(sh.TOOL, names, n)
-    rng = random.Random()
+    rng = random.Random(cfg.seed)
     for i, name in enumerate(queue, 1):
         _screen(sh)
         ui.info(

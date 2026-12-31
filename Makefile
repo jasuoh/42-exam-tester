@@ -176,7 +176,7 @@ clean:
 	@find . -path ./.venv -prune -o -name '*.py[co]' -type f -print0 2>/dev/null \
 		| xargs -0 rm -f 2>/dev/null || true
 	@rm -rf .ruff_cache .pytest_cache
-	@rm -rf $${TMPDIR:-/tmp}/examshell-* $${TMPDIR:-/tmp}/c-exam-* 2>/dev/null || true
+	@rm -rf "$${TMPDIR:-/tmp}"/examshell-* "$${TMPDIR:-/tmp}"/c-exam-* 2>/dev/null || true
 	@printf "$(GREEN)✔$(OFF) caches removed\n"
 
 fclean: clean

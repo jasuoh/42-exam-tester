@@ -157,8 +157,12 @@ def _valid(data: Event) -> bool:
         value = data.get(key, 0)
         if type(value) is not int or value < 0:
             return False
-    for key in ("elapsed_seconds", "level_elapsed_seconds", "saved_at"):
+    for key in ("elapsed_seconds", "level_elapsed_seconds"):
         if not _nonnegative(data.get(key, 0)):
+            return False
+    if "saved_at" in data:
+        saved_at = data["saved_at"]
+        if not _nonnegative(saved_at) or saved_at <= 0:
             return False
     if not isinstance(data["history"], list):
         return False
@@ -175,6 +179,20 @@ def _valid(data: Event) -> bool:
             or not _nonnegative(seconds)
         ):
             return False
+    cur_level = data["level"]
+    history_levels = [row[0] for row in data["history"]]
+    if len(data["history"]) > cur_level - 1 or len(data["passed"]) > (
+        cur_level - 1
+    ):
+        return False
+    if len(history_levels) != len(set(history_levels)) or any(
+        lv >= cur_level for lv in history_levels
+    ):
+        return False
+    if data["history"] and data["passed"] != [
+        row[1] for row in data["history"]
+    ]:
+        return False
     if "rules" in data and not _valid_rules(data["rules"]):
         return False
     rng_from_saved(data)  # setstate validates the RNG's internal shape

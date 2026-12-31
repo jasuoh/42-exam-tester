@@ -623,15 +623,11 @@ class ExamStartChecklistTests(unittest.TestCase):
         out = io.StringIO()
         with mock.patch.object(
             examshell, "grade_exercise", return_value=True
-        ), mock.patch.object(
-            examshell, "exam_summary"
-        ), mock.patch.object(
+        ), mock.patch.object(examshell, "exam_summary"), mock.patch.object(
             session_store, "load", return_value=None
         ), mock.patch.object(session_store, "save"), mock.patch.object(
             session_store, "clear"
-        ), mock.patch.object(
-            ui, "ask", side_effect=asks
-        ), mock.patch.object(
+        ), mock.patch.object(ui, "ask", side_effect=asks), mock.patch.object(
             ui, "pause", side_effect=ui.Abort()
         ), mock.patch.object(ui, "clear"), mock.patch.object(
             ui, "banner"
@@ -704,7 +700,11 @@ class ExamModeAbortAtLevelPauseTests(unittest.TestCase):
     ) -> None:
         pause_effects = [None] * (N_LEVELS - 1) + [ui.Abort()]
         save, clear, summary = self._run(pause_effects, n_asks=N_LEVELS)
-        save.assert_not_called()
+        # Level entries auto-save, then winning discards the save cleanly
+        # without writing a between-levels save (current_ex=None).
+        self.assertTrue(
+            all(c.args[3] is not None for c in save.call_args_list)
+        )
         clear.assert_called_once_with(examshell.TOOL)
         summary.assert_called_once()
         self.assertIn("PASSED", summary.call_args[0][0])
@@ -713,7 +713,9 @@ class ExamModeAbortAtLevelPauseTests(unittest.TestCase):
         self,
     ) -> None:
         save, clear, summary = self._run([ui.Abort()], n_asks=1)
-        save.assert_called_once()
+        # Last save is save_between_levels() with current_ex=None.
+        self.assertGreaterEqual(save.call_count, 1)
+        self.assertIsNone(save.call_args.args[3])
         clear.assert_not_called()
         summary.assert_called_once()
         self.assertIn("ABORTED", summary.call_args[0][0])

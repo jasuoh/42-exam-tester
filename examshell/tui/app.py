@@ -92,7 +92,12 @@ def editor_command(path: str) -> Optional[List[str]]:
         return ["code", path]
     editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
     if editor:
-        return shlex.split(editor) + [path]
+        try:
+            parts = shlex.split(editor)
+        except ValueError:
+            return None
+        if parts:
+            return parts + [path]
     return None
 
 
@@ -843,8 +848,7 @@ class SplitScreen(AppScreen[None]):
             command = editor_command(path)
             if command is None:
                 self.notify(
-                    "No editor found (no `code`, no $EDITOR) — open %s"
-                    % path,
+                    "No editor found (no `code`, no $EDITOR) — open %s" % path,
                     severity="warning",
                 )
             elif command[0] == "code":
@@ -1031,9 +1035,9 @@ class GuideScreen(SplitScreen):
             ),
             "guide",
         )
-        self.query_one("#results-pane").border_subtitle = (
-            "space · b · c · esc to practise"
-        )
+        self.query_one(
+            "#results-pane"
+        ).border_subtitle = "space · b · c · esc to practise"
 
     def action_advance(self) -> None:
         i = self.index
@@ -1110,9 +1114,7 @@ class GuideScreen(SplitScreen):
         self.app.switch_screen(screen)
 
 
-def open_guide(
-    app: ExamShellApp, ex_name: str, fallback: bool = True
-) -> None:
+def open_guide(app: ExamShellApp, ex_name: str, fallback: bool = True) -> None:
     """Open the exercise's guide; without one (none written, or the file
     is broken) plain practice in learn mode, with a warning — or, with
     `fallback` off (`l` in practice, already there), the warning only."""
@@ -1283,8 +1285,11 @@ class ExamScreen(SplitScreen):
         report = outcome.report
         self.log_report(report)
         blind = getattr(self.run.cfg, "blind", False)
+        relaxed = getattr(self.run.cfg, "relaxed", False)
         self.set_results(
-            render.exam_trace_view(report, report.function, blind=blind),
+            render.exam_trace_view(
+                report, report.function, blind=blind, show_warnings=relaxed
+            ),
             "grademe",
         )
         if not report.ok:
